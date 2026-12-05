@@ -1,0 +1,24 @@
+[package]
+name        = "unifictl"
+version     = "0.1.0"
+description = "Command-line companion to unifi-api: inspect a UniFi Network console and export its configuration"
+publish     = false
+edition.workspace      = true
+license.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace     = true
+clap.workspace       = true
+serde.workspace      = true
+serde_json.workspace = true
+serde_yaml_ng        = "0.10"
+tokio.workspace      = true
+tracing.workspace    = true
+tracing-subscriber.workspace = true
+unifi-api            = { path = "../unifi-api" }
+uuid.workspace       = true
