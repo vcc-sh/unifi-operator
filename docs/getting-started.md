@@ -41,9 +41,51 @@ kubectl get crds | grep unifi.homelab.dev
 
 ## 2. Connect a console
 
-Create the API key on the console: **Integrations** in the UniFi OS sidebar (UniFi OS 5 and
-later) or Network → Settings → Control Plane → Integrations on earlier releases. Put it in a
-Secret and point a `ProviderConfig` at it:
+### Create an API key
+
+The operator authenticates with an Integration API key. A key inherits the permissions of the
+account that creates it, and the console attributes every change made with it to that account,
+so create it from an account made for the purpose:
+
+1. On the console, open **Settings → Admins & Users** and add a **local** admin (not a UI
+   account) named for the operator, for example `unifi-operator`. Give it the Network
+   application only. Choose **Full Management** if the operator will create or change
+   configuration, or **View Only** for an observe-only deployment: a view-only key cannot
+   write even when a resource asks to.
+2. Sign in as that account.
+3. Open **Integrations** in the UniFi OS sidebar (UniFi OS 5 and later) or **Network → Settings →
+   Control Plane → Integrations** on earlier releases, and **Create API Key**. Name it after
+   the cluster that will hold it.
+4. Copy the key. It is shown once.
+
+Check it from a machine that can reach the console before it goes anywhere near the cluster:
+
+```sh
+UNIFI_CONSOLE=https://192.0.2.1 UNIFI_API_KEY_FILE=/path/to/key unifictl info --insecure
+```
+
+```text
+network application 10.1.x
+api document       11.1.61
+```
+
+One key per cluster makes rotation and revocation a matter of deleting the right one. Rotation
+is a new key in the Secret; the operator picks it up on the next reconcile without a restart.
+
+### Reachability and TLS
+
+The operator calls the console over HTTPS on port 443 from inside the cluster, so the pods'
+network must be allowed to reach the console (a gateway's management address, or a cloud key /
+console appliance). On a segmented network that usually means a firewall rule from the
+cluster's VLAN to the console on 443.
+
+The console's factory certificate is self-signed. Either set `insecureSkipVerify: true` on the
+ProviderConfig, or put the console behind a reverse proxy with a real certificate and give the
+operator that hostname instead; the latter is the right choice once the setup is permanent.
+
+### Create the ProviderConfig
+
+Put the key in a Secret and point a `ProviderConfig` at it:
 
 ```yaml
 apiVersion: v1
