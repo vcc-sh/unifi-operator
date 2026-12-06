@@ -42,13 +42,14 @@ pub struct ImportArgs {
     #[arg(long, value_delimiter = ',', default_value = "Observe", value_parser = ManagementPolicy::from_str)]
     management_policies: Vec<ManagementPolicy>,
     /// Kinds whose console-made objects (system-defined and derived) are imported as well,
-    /// comma-separated. The built-in firewall zones by default, so that policies and orderings
-    /// reference them by name; add `firewall-policy` for the console's own policies.
+    /// comma-separated. The built-in firewall zones and the default network by default, so
+    /// that everything pointing at them references them by name; add `firewall-policy` for
+    /// the console's own policies.
     #[arg(
         long,
         value_enum,
         value_delimiter = ',',
-        default_value = "firewall-zone"
+        default_value = "firewall-zone,network"
     )]
     include_system: Vec<Kind>,
     /// Name of the Secret every `…SecretRef` points at.
