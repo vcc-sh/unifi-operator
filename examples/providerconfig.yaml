@@ -1,0 +1,21 @@
+# One ProviderConfig per console site. The Secret holds only the API key.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: unifi-console
+  namespace: unifi-system
+stringData:
+  api-key: "<key from the console's Integrations page>"
+---
+apiVersion: unifi.homelab.dev/v1alpha1
+kind: ProviderConfig
+metadata:
+  name: default
+  namespace: unifi-system
+spec:
+  console: https://192.0.2.1          # or a hostname fronted by a reverse proxy with a real certificate
+  insecureSkipVerify: true             # factory self-signed certificate
+  apiKeySecretRef:
+    name: unifi-console
+    key: api-key
+  # site: default                      # required on multi-site consoles (name or internal reference)

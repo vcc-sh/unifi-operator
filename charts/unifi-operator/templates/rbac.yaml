@@ -1,0 +1,30 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "unifi-operator.fullname" . }}
+  labels:
+    {{- include "unifi-operator.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [unifi.homelab.dev]
+    resources: ["*"]
+    verbs: [get, list, watch, patch, update]
+  # API keys referenced by ProviderConfigs: the operator reads only the Secret a ProviderConfig
+  # names, in that ProviderConfig's namespace.
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "unifi-operator.fullname" . }}
+  labels:
+    {{- include "unifi-operator.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "unifi-operator.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "unifi-operator.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}

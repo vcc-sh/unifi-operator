@@ -1,9 +1,9 @@
 # unifi-operator
 
 Rust tooling for the [UniFi Network Integration API](https://developer.ui.com/network/): a
-generated client, a command-line exporter, and (in progress) a Kubernetes operator that manages
-UniFi Network configuration as custom resources following
-[Crossplane](https://www.crossplane.io/) managed-resource conventions.
+generated client, a command-line exporter, and a Kubernetes operator that manages UniFi Network
+configuration as custom resources following [Crossplane](https://www.crossplane.io/)
+managed-resource conventions.
 
 Unofficial. Not affiliated with or endorsed by Ubiquiti Inc. "UniFi" and "Ubiquiti" are
 trademarks of Ubiquiti Inc.
@@ -14,16 +14,20 @@ trademarks of Ubiquiti Inc.
 |---|---|
 | [`unifi-api`](crates/unifi-api) | Client generated from Ubiquiti's OpenAPI document, plus a connection builder, one error type, and pagination. |
 | [`unifictl`](crates/unifictl) | CLI: `info`, `sites`, and `export`, which writes every configuration object of a site to a directory of YAML files. |
+| [`unifi-operator`](crates/unifi-operator) | Kubernetes operator: ten CRDs (`ProviderConfig` plus nine managed kinds) and their controllers; `crds` prints the manifests. |
+| [`charts/unifi-operator`](charts/unifi-operator) | Helm chart: CRDs, RBAC, Deployment. |
 
-The operator crate is not here yet; see [docs/DESIGN.md](docs/DESIGN.md) for what it will do.
+See [docs/DESIGN.md](docs/DESIGN.md) for the conventions and the reconciliation algorithm.
 
 ## Requirements
 
 - A console running UniFi Network **10.1 or later** (the Integration API's write endpoints for
   networks, firewall zones and policies, and DNS arrived in 10.0 and 10.1). Reads work on 9.x,
   with fewer endpoints.
-- An API key: Settings → Control Plane → Integrations → Create API Key. The key inherits the
-  permissions of the account that created it.
+- An API key. On UniFi OS 5 and later it is created from the console's **Integrations** page
+  (a sidebar entry of the console, outside the Network application); on earlier releases under
+  Network → Settings → Control Plane → Integrations. The key inherits the permissions of the
+  account that created it, so create it from a read-only account for observe-only use.
 - Rust 1.91 or later to build.
 
 ## Quick start
@@ -45,6 +49,44 @@ tunnel, WAN and device tag. Passphrases and shared secrets are redacted unless
 directory can live in a (private) git repository and show configuration drift as diffs.
 
 The export contains your network's addressing, VLANs and firewall rules. Keep it private.
+
+Documentation, including a field-by-field CRD reference and JSON schemas for editor completion,
+is published from `docs/` to the project's GitLab Pages site (see `docs/schemas.md`).
+
+## Operator
+
+```sh
+helm install unifi-operator charts/unifi-operator -n unifi-system --create-namespace \
+  --set image.tag=<short sha or latest>
+kubectl apply -f examples/providerconfig.yaml      # after filling in the console and key
+kubectl apply -f examples/firewallzone.yaml
+kubectl get unifi -n unifi-system                  # every managed kind, with Ready/Synced/UpToDate
+```
+
+Every managed kind (`Network`, `WifiBroadcast`, `FirewallZone`, `FirewallPolicy`,
+`FirewallPolicyOrdering`, `DnsPolicy`, `AclRule`, `AclRuleOrdering`, `TrafficMatchingList`)
+has the same shape:
+
+- `spec.forProvider` is the API's create/update body, with `…Ref`/`…Refs` fields next to every
+  `…Id`/`…Ids` that name another resource by its Kubernetes name instead of its console id.
+- `spec.managementPolicies` decides what the operator may do: `["Observe"]` only reads and
+  reports differences in the `UpToDate` condition; `["Observe", "Update"]` also writes them
+  back; `["*"]` may create and delete too. Each resource chooses for itself, so a console can
+  be adopted one object at a time.
+- `spec.deletionPolicy` defaults to `Orphan`: deleting a resource never deletes anything on the
+  console unless `Delete` is set and allowed.
+- `status.atProvider` is the console's current object (secrets redacted); `status.externalName`
+  its id. An existing object is adopted by setting the `crossplane.io/external-name` annotation,
+  or automatically when a create is attempted and an object with the same name already exists.
+
+The operator talks to the console through a `ProviderConfig` that names a Secret holding the
+API key. Field names and enum values in `forProvider` are validated by the CRD schema; which
+fields go together (for example a `GATEWAY` network's `ipv4Configuration`) is validated by the
+operator, which reports a schema mismatch in the `Synced` condition.
+
+WiFi passphrases and RADIUS secrets in `forProvider` are plain fields of the API body today, so
+such resources should be created from a Secret by your deployment tooling (sealed-secrets,
+external-secrets, SOPS) rather than committed in clear. A `secretKeyRef` form is planned.
 
 ## Using the client
 
@@ -69,10 +111,13 @@ turns a builder's `send()` into a `Result` with the console's error body decoded
 
 | unifi-api | API document | Tested against Network |
 |---|---|---|
-| 0.1 | 11.1.61 | not yet recorded |
+| 0.1 | 11.1.61 | 11.1.61 (export; operator read path) |
 
 The document version is `unifi_api::SPEC_VERSION`. The client sends what the document
 describes; a console running an older release answers 404 for endpoints it does not have.
+Where a console is known to answer something the document rules out, `build.rs` relaxes the
+document (see `crates/unifi-api/specs/README.md`, "Known deviations"); `unifictl export` saves
+any new such response as `_undecodable.json` so it can be reported.
 
 ## Development
 
@@ -80,7 +125,12 @@ describes; a console running an older release answers 404 for endpoints it does 
 cargo +nightly fmt --all -- --config imports_granularity=crate,group_imports=StdExternalCrate
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace
+scripts/check-crds.sh            # the chart's CRDs must match the binary's output
 ```
+
+The end-to-end test in `crates/unifi-operator/tests/e2e.rs` runs when
+`UNIFI_OPERATOR_E2E_KUBECONFIG` points at a cluster (a throwaway k3s in Docker is enough) and
+mocks the console; without the variable it passes trivially.
 
 The client is regenerated at build time from `crates/unifi-api/specs/`. To move to a newer API
 document, drop the new file in, point `SPEC` in `build.rs` at it, and build; see

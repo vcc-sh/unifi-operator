@@ -1,0 +1,43 @@
+image:
+  repository: registry.gitlab.stephensampson.dev/homelab/unifi-operator
+  tag: ""          # defaults to the chart's appVersion
+  pullPolicy: IfNotPresent
+
+# Install the CustomResourceDefinitions as templates so upgrades update them. Set to false if
+# another release owns them.
+crds:
+  install: true
+
+# How often an in-sync resource is re-checked against the console (Go duration).
+pollInterval: 5m
+
+# RUST_LOG filter.
+logLevel: info,kube=warn
+
+replicaCount: 1
+
+resources:
+  requests:
+    cpu: 20m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+serviceAccount:
+  create: true
+  name: ""
+
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

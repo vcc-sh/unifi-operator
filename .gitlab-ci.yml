@@ -1,13 +1,17 @@
 include:
   - project: stphnsmpsn/ci-templates
     ref: master
-    file: .gitlab-rust.yml
+    file:
+      - .gitlab-rust.yml
+      - .gitlab-docker.yml
+      - .gitlab-mkdocs.yml
 
 stages:
   - check
   - build
   - test
   - release
+  - deploy
 
 workflow:
   rules:
@@ -15,9 +19,86 @@ workflow:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_COMMIT_TAG =~ /^unifictl-v/
 
-# Jobs from the template: check::rust::{clippy,fmt,fmt-crate-granularity,audit,udeps},
-# build::rust, test::rust. Formatting is checked with imports_granularity=crate; locally use
-# `cargo +nightly fmt --all -- --config imports_granularity=crate,group_imports=StdExternalCrate`.
+# Merge requests get the template's compile check (dev profile, host target, nothing published).
+# Release binaries for both image architectures are built on the default branch, and in a merge
+# request only behind a play button, since they take several times longer.
+build::rust::release:
+  extends: .rust::build
+  variables:
+    RUST_BUILD_PROFILE: release
+  parallel:
+    matrix:
+      - TARGET: [x86_64-unknown-linux-gnu.2.17, aarch64-unknown-linux-gnu.2.17]
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: manual
+      allow_failure: true
+  artifacts:
+    paths:
+      - dist/
+    expire_in: 1 week
+
+# The chart's CRD manifest is generated from the operator binary and committed so the chart is
+# reviewable; this fails when the two drift (fix with `scripts/check-crds.sh --write`).
+check::crds:
+  stage: check
+  needs: [ ]
+  image: "${REGISTRY}/stphnsmpsn/ci-templates/rust-checker:latest@${RUST_CHECKER_IMAGE_SHA}"
+  script:
+    - scripts/check-crds.sh
+
+check::helm:
+  stage: check
+  needs: [ ]
+  image: alpine/helm:3.19.0
+  script:
+    - helm lint charts/unifi-operator
+    - helm template unifi-operator charts/unifi-operator > /dev/null
+
+# Operator image: multi-arch manifest <registry>/homelab/unifi-operator:<short sha>, plus
+# `latest`, from the default branch. In a merge request the image can be built on demand after
+# the release binaries (play both); the manifest job stays default-branch only.
+build::docker:
+  extends: .docker::build
+  needs: [build::rust::release]
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: manual
+      allow_failure: true
+
+release::docker:
+  extends: .docker::release
+  needs: [build::docker]
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+# Documentation site: the CRD reference comes from crdoc, the JSON schemas from
+# scripts/crd-schemas.py, both generated at build time and never committed. Built on every
+# pipeline (strict), published to Pages from the default branch by the template's `pages` job.
+docs::reference:
+  stage: build
+  needs: [ ]
+  image:
+    name: ghcr.io/fybrik/crdoc:0.6.2@sha256:355ef777a45021ee864e613b2234b4f2c6193762e3e0de94a26b66d06cec81c3
+    entrypoint: [""]
+  script:
+    - sed -e '/^{{/d' charts/unifi-operator/templates/crds.yaml > /tmp/crds.yaml
+    - /crdoc --resources /tmp/crds.yaml --output docs/reference.md
+  artifacts:
+    paths:
+      - docs/reference.md
+    expire_in: 1 day
+
+docs:build:
+  needs: [docs::reference]
+  before_script:
+    - apt-get update && apt-get install -y git
+    - pip install mkdocs-material mkdocs-git-revision-date-localized-plugin pyyaml
+  script:
+    - python3 scripts/crd-schemas.py charts/unifi-operator/templates/crds.yaml docs/
+    - mkdocs build --strict
 
 # Release binaries for unifictl: built on a `unifictl-vX.Y.Z` tag (the version must match
 # crates/unifictl/Cargo.toml) and, for pre-release testing, on a merge request labelled

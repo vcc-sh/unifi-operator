@@ -35,10 +35,8 @@ use anyhow::{Context, Result};
 use clap::Args;
 use serde_json::{Value, json};
 use tracing::{info, warn};
-use unifi_api::{ApiResponse, Client, collect_all, types};
+use unifi_api::{ApiResponse, Client, collect_all, redact, types};
 use uuid::Uuid;
-
-use crate::redact;
 
 #[derive(Args)]
 pub struct ExportArgs {
@@ -85,20 +83,12 @@ pub async fn run(client: &Client, args: ExportArgs) -> Result<()> {
         site: site.id,
         dir: site_dir,
     };
-    exporter.networks(&mut writer).await?;
-    exporter.wifi(&mut writer).await?;
-    exporter.firewall(&mut writer).await?;
-    exporter.dns(&mut writer).await?;
-    exporter.acl(&mut writer).await?;
-    exporter.traffic_matching_lists(&mut writer).await?;
-    exporter.radius(&mut writer).await?;
-    exporter.vpn(&mut writer).await?;
-    exporter.wans(&mut writer).await?;
-    exporter.device_tags(&mut writer).await?;
-    if args.include_devices {
-        exporter.devices(&mut writer).await?;
+    let result = exporter.export_all(&mut writer, args.include_devices).await;
+    if let Err(err) = result {
+        return Err(salvage_undecodable(&args.out, err, !args.include_secrets));
     }
 
+    let _ = fs::remove_file(args.out.join("_undecodable.json"));
     let removed = writer.prune()?;
     info!(
         files = writer.written.len(),
@@ -118,6 +108,23 @@ struct SiteExporter<'a> {
 impl SiteExporter<'_> {
     fn raw(&self) -> &unifi_api::generated::Client {
         self.client.raw()
+    }
+
+    async fn export_all(&self, w: &mut Writer, include_devices: bool) -> Result<()> {
+        self.networks(w).await?;
+        self.wifi(w).await?;
+        self.firewall(w).await?;
+        self.dns(w).await?;
+        self.acl(w).await?;
+        self.traffic_matching_lists(w).await?;
+        self.radius(w).await?;
+        self.vpn(w).await?;
+        self.wans(w).await?;
+        self.device_tags(w).await?;
+        if include_devices {
+            self.devices(w).await?;
+        }
+        Ok(())
     }
 
     async fn networks(&self, w: &mut Writer) -> Result<()> {
@@ -223,10 +230,11 @@ impl SiteExporter<'_> {
                     .await
                     .with_context(|| format!("firewall ordering {src_name} -> {dst_name}"))?;
                 let mut value = serde_json::to_value(ordering)?;
-                let ids = value
+                // `orderedFirewallPolicyIds` is {beforeSystemDefined: [...], afterSystemDefined: [...]}.
+                let ids: usize = value
                     .get("orderedFirewallPolicyIds")
-                    .and_then(Value::as_array)
-                    .map(Vec::len)
+                    .and_then(Value::as_object)
+                    .map(|o| o.values().filter_map(Value::as_array).map(Vec::len).sum())
                     .unwrap_or(0);
                 if ids == 0 {
                     continue;
@@ -402,6 +410,35 @@ impl SiteExporter<'_> {
             objects.push(serde_json::to_value(details)?);
         }
         w.write_collection(self.dir.join("devices"), objects)
+    }
+}
+
+/// When a response could not be decoded, keep its body (redacted, pretty-printed) next to the
+/// export so the mismatch with the API document can be inspected and reported.
+fn salvage_undecodable(out: &Path, err: anyhow::Error, redact_body: bool) -> anyhow::Error {
+    let Some(unifi_api::Error::Decode(bytes, _)) = err
+        .chain()
+        .find_map(|e| e.downcast_ref::<unifi_api::Error>())
+    else {
+        return err;
+    };
+    let path = out.join("_undecodable.json");
+    let text = match serde_json::from_slice::<Value>(bytes) {
+        Ok(mut v) => {
+            if redact_body {
+                redact::redact(&mut v);
+            }
+            serde_json::to_string_pretty(&v).unwrap_or_default()
+        }
+        Err(_) if redact_body => return err.context("response body is not JSON; not saved"),
+        Err(_) => String::from_utf8_lossy(bytes).into_owned(),
+    };
+    match fs::write(&path, text) {
+        Ok(()) => err.context(format!("response body saved to {}", path.display())),
+        Err(e) => err.context(format!(
+            "could not save response body to {}: {e}",
+            path.display()
+        )),
     }
 }
 
