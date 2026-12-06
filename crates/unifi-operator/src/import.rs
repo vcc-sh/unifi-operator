@@ -64,8 +64,8 @@ pub struct Options {
     pub policies: ManagementPolicies,
     /// Kinds whose console-made objects (`metadata.origin` other than `USER_DEFINED`:
     /// system-defined and derived) are imported as well. Other kinds import only what the user
-    /// made. Built-in zones are the usual case: once they are resources, the policies and
-    /// orderings that point at them reference them by name instead of by id.
+    /// made. The built-in zones and the default network are the usual case: once they are
+    /// resources, whatever points at them references them by name instead of by id.
     pub include_system: BTreeSet<Kind>,
     /// Secret every `…SecretRef` points at.
     pub secret_name: String,
