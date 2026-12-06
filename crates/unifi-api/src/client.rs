@@ -1,6 +1,6 @@
 //! Connection setup: base URL, API key header, TLS options.
 
-use std::time::Duration;
+use std::{fmt, time::Duration};
 
 use progenitor_client::ClientInfo;
 use reqwest::header::{ACCEPT, HeaderMap, HeaderName, HeaderValue};
@@ -20,6 +20,42 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
 const API_KEY_HEADER: HeaderName = HeaderName::from_static("x-api-key");
 
+/// An Integration API key. Surrounding whitespace is trimmed; `Debug` never shows the key, so
+/// the builder and anything holding one can be logged safely.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ApiKey(String);
+
+impl ApiKey {
+    pub fn new(key: impl AsRef<str>) -> Self {
+        Self(key.as_ref().trim().to_string())
+    }
+
+    fn header_value(&self) -> Result<HeaderValue> {
+        let mut value = HeaderValue::from_str(&self.0)
+            .map_err(|_| Error::Config("API key contains invalid header characters".into()))?;
+        value.set_sensitive(true);
+        Ok(value)
+    }
+}
+
+impl From<String> for ApiKey {
+    fn from(key: String) -> Self {
+        Self::new(key)
+    }
+}
+
+impl From<&str> for ApiKey {
+    fn from(key: &str) -> Self {
+        Self::new(key)
+    }
+}
+
+impl fmt::Debug for ApiKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ApiKey(<redacted>)")
+    }
+}
+
 /// A connected client. Wraps the generated client with the console's authentication and
 /// exposes the few operations that need no site context; everything else is reached through
 /// [`Client::raw`].
@@ -31,7 +67,7 @@ pub struct Client {
 impl Client {
     /// Start configuring a connection. `console` is the console's address (`https://10.0.0.1`
     /// or `https://console.example.net`); the integration path is appended when missing.
-    pub fn builder(console: impl Into<String>, api_key: impl Into<String>) -> ClientBuilder {
+    pub fn builder(console: impl Into<String>, api_key: impl Into<ApiKey>) -> ClientBuilder {
         ClientBuilder {
             console: console.into(),
             api_key: api_key.into(),
@@ -99,25 +135,13 @@ impl Client {
 }
 
 /// Configures and builds a [`Client`].
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct ClientBuilder {
     console: String,
-    api_key: String,
+    api_key: ApiKey,
     accept_invalid_certs: bool,
     timeout: Duration,
     user_agent: String,
-}
-
-impl std::fmt::Debug for ClientBuilder {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ClientBuilder")
-            .field("console", &self.console)
-            .field("api_key", &"<redacted>")
-            .field("accept_invalid_certs", &self.accept_invalid_certs)
-            .field("timeout", &self.timeout)
-            .field("user_agent", &self.user_agent)
-            .finish()
-    }
 }
 
 impl ClientBuilder {
@@ -144,10 +168,7 @@ impl ClientBuilder {
     /// Headers every request carries: the API key and `Accept: application/json`.
     pub fn default_headers(&self) -> Result<HeaderMap> {
         let mut headers = HeaderMap::new();
-        let mut key = HeaderValue::from_str(self.api_key.trim())
-            .map_err(|_| Error::Config("API key contains invalid header characters".into()))?;
-        key.set_sensitive(true);
-        headers.insert(API_KEY_HEADER, key);
+        headers.insert(API_KEY_HEADER, self.api_key.header_value()?);
         headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
         Ok(headers)
     }
@@ -235,6 +256,8 @@ mod tests {
     #[test]
     fn debug_hides_api_key() {
         let shown = format!("{:?}", Client::builder("h", "topsecret"));
-        assert!(!shown.contains("topsecret"));
+        assert!(!shown.contains("topsecret"), "{shown}");
+        assert!(!format!("{:?}", ApiKey::new(" topsecret ")).contains("topsecret"));
+        assert_eq!(ApiKey::new(" k\n").header_value().unwrap(), "k");
     }
 }

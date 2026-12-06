@@ -90,11 +90,30 @@ spec:
                       nullable: true
                       type: integer
                     reason:
+                      description: Why a condition has its status.
+                      enum:
+                      - Available
+                      - Unavailable
+                      - ReconcileSuccess
+                      - ReconcileError
+                      - ReconcilePaused
+                      - InSync
+                      - Drift
+                      - UpdateNotAllowed
                       type: string
                     status:
-                      description: '`True`, `False` or `Unknown`.'
+                      description: '`metav1.ConditionStatus`.'
+                      enum:
+                      - 'True'
+                      - 'False'
+                      - Unknown
                       type: string
                     type:
+                      description: The conditions every managed resource reports. Sorted in this order in `status.conditions`.
+                      enum:
+                      - Ready
+                      - Synced
+                      - UpToDate
                       type: string
                   required:
                   - reason
@@ -567,11 +586,30 @@ spec:
                       nullable: true
                       type: integer
                     reason:
+                      description: Why a condition has its status.
+                      enum:
+                      - Available
+                      - Unavailable
+                      - ReconcileSuccess
+                      - ReconcileError
+                      - ReconcilePaused
+                      - InSync
+                      - Drift
+                      - UpdateNotAllowed
                       type: string
                     status:
-                      description: '`True`, `False` or `Unknown`.'
+                      description: '`metav1.ConditionStatus`.'
+                      enum:
+                      - 'True'
+                      - 'False'
+                      - Unknown
                       type: string
                     type:
+                      description: The conditions every managed resource reports. Sorted in this order in `status.conditions`.
+                      enum:
+                      - Ready
+                      - Synced
+                      - UpToDate
                       type: string
                   required:
                   - reason
@@ -1297,11 +1335,30 @@ spec:
                       nullable: true
                       type: integer
                     reason:
+                      description: Why a condition has its status.
+                      enum:
+                      - Available
+                      - Unavailable
+                      - ReconcileSuccess
+                      - ReconcileError
+                      - ReconcilePaused
+                      - InSync
+                      - Drift
+                      - UpdateNotAllowed
                       type: string
                     status:
-                      description: '`True`, `False` or `Unknown`.'
+                      description: '`metav1.ConditionStatus`.'
+                      enum:
+                      - 'True'
+                      - 'False'
+                      - Unknown
                       type: string
                     type:
+                      description: The conditions every managed resource reports. Sorted in this order in `status.conditions`.
+                      enum:
+                      - Ready
+                      - Synced
+                      - UpToDate
                       type: string
                   required:
                   - reason
@@ -1458,11 +1515,30 @@ spec:
                       nullable: true
                       type: integer
                     reason:
+                      description: Why a condition has its status.
+                      enum:
+                      - Available
+                      - Unavailable
+                      - ReconcileSuccess
+                      - ReconcileError
+                      - ReconcilePaused
+                      - InSync
+                      - Drift
+                      - UpdateNotAllowed
                       type: string
                     status:
-                      description: '`True`, `False` or `Unknown`.'
+                      description: '`metav1.ConditionStatus`.'
+                      enum:
+                      - 'True'
+                      - 'False'
+                      - Unknown
                       type: string
                     type:
+                      description: The conditions every managed resource reports. Sorted in this order in `status.conditions`.
+                      enum:
+                      - Ready
+                      - Synced
+                      - UpToDate
                       type: string
                   required:
                   - reason
@@ -2906,11 +2982,30 @@ spec:
                       nullable: true
                       type: integer
                     reason:
+                      description: Why a condition has its status.
+                      enum:
+                      - Available
+                      - Unavailable
+                      - ReconcileSuccess
+                      - ReconcileError
+                      - ReconcilePaused
+                      - InSync
+                      - Drift
+                      - UpdateNotAllowed
                       type: string
                     status:
-                      description: '`True`, `False` or `Unknown`.'
+                      description: '`metav1.ConditionStatus`.'
+                      enum:
+                      - 'True'
+                      - 'False'
+                      - Unknown
                       type: string
                     type:
+                      description: The conditions every managed resource reports. Sorted in this order in `status.conditions`.
+                      enum:
+                      - Ready
+                      - Synced
+                      - UpToDate
                       type: string
                   required:
                   - reason
@@ -3114,11 +3209,30 @@ spec:
                       nullable: true
                       type: integer
                     reason:
+                      description: Why a condition has its status.
+                      enum:
+                      - Available
+                      - Unavailable
+                      - ReconcileSuccess
+                      - ReconcileError
+                      - ReconcilePaused
+                      - InSync
+                      - Drift
+                      - UpdateNotAllowed
                       type: string
                     status:
-                      description: '`True`, `False` or `Unknown`.'
+                      description: '`metav1.ConditionStatus`.'
+                      enum:
+                      - 'True'
+                      - 'False'
+                      - Unknown
                       type: string
                     type:
+                      description: The conditions every managed resource reports. Sorted in this order in `status.conditions`.
+                      enum:
+                      - Ready
+                      - Synced
+                      - UpToDate
                       type: string
                   required:
                   - reason
@@ -3343,11 +3457,30 @@ spec:
                       nullable: true
                       type: integer
                     reason:
+                      description: Why a condition has its status.
+                      enum:
+                      - Available
+                      - Unavailable
+                      - ReconcileSuccess
+                      - ReconcileError
+                      - ReconcilePaused
+                      - InSync
+                      - Drift
+                      - UpdateNotAllowed
                       type: string
                     status:
-                      description: '`True`, `False` or `Unknown`.'
+                      description: '`metav1.ConditionStatus`.'
+                      enum:
+                      - 'True'
+                      - 'False'
+                      - Unknown
                       type: string
                     type:
+                      description: The conditions every managed resource reports. Sorted in this order in `status.conditions`.
+                      enum:
+                      - Ready
+                      - Synced
+                      - UpToDate
                       type: string
                   required:
                   - reason
@@ -3558,11 +3691,30 @@ spec:
                       nullable: true
                       type: integer
                     reason:
+                      description: Why a condition has its status.
+                      enum:
+                      - Available
+                      - Unavailable
+                      - ReconcileSuccess
+                      - ReconcileError
+                      - ReconcilePaused
+                      - InSync
+                      - Drift
+                      - UpdateNotAllowed
                       type: string
                     status:
-                      description: '`True`, `False` or `Unknown`.'
+                      description: '`metav1.ConditionStatus`.'
+                      enum:
+                      - 'True'
+                      - 'False'
+                      - Unknown
                       type: string
                     type:
+                      description: The conditions every managed resource reports. Sorted in this order in `status.conditions`.
+                      enum:
+                      - Ready
+                      - Synced
+                      - UpToDate
                       type: string
                   required:
                   - reason
@@ -3713,11 +3865,30 @@ spec:
                       nullable: true
                       type: integer
                     reason:
+                      description: Why a condition has its status.
+                      enum:
+                      - Available
+                      - Unavailable
+                      - ReconcileSuccess
+                      - ReconcileError
+                      - ReconcilePaused
+                      - InSync
+                      - Drift
+                      - UpdateNotAllowed
                       type: string
                     status:
-                      description: '`True`, `False` or `Unknown`.'
+                      description: '`metav1.ConditionStatus`.'
+                      enum:
+                      - 'True'
+                      - 'False'
+                      - Unknown
                       type: string
                     type:
+                      description: The conditions every managed resource reports. Sorted in this order in `status.conditions`.
+                      enum:
+                      - Ready
+                      - Synced
+                      - UpToDate
                       type: string
                   required:
                   - reason
@@ -3910,11 +4081,30 @@ spec:
                       nullable: true
                       type: integer
                     reason:
+                      description: Why a condition has its status.
+                      enum:
+                      - Available
+                      - Unavailable
+                      - ReconcileSuccess
+                      - ReconcileError
+                      - ReconcilePaused
+                      - InSync
+                      - Drift
+                      - UpdateNotAllowed
                       type: string
                     status:
-                      description: '`True`, `False` or `Unknown`.'
+                      description: '`metav1.ConditionStatus`.'
+                      enum:
+                      - 'True'
+                      - 'False'
+                      - Unknown
                       type: string
                     type:
+                      description: The conditions every managed resource reports. Sorted in this order in `status.conditions`.
+                      enum:
+                      - Ready
+                      - Synced
+                      - UpToDate
                       type: string
                   required:
                   - reason

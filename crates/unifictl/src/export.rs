@@ -27,7 +27,7 @@
 
 use std::{
     collections::BTreeMap,
-    fs,
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -37,6 +37,9 @@ use serde_json::{Value, json};
 use tracing::{info, warn};
 use unifi_api::{ApiResponse, Client, collect_all, redact, types};
 use uuid::Uuid;
+
+/// Where a response the client could not decode is kept, next to the export.
+const UNDECODABLE: &str = "_undecodable.json";
 
 #[derive(Args)]
 pub struct ExportArgs {
@@ -88,7 +91,14 @@ pub async fn run(client: &Client, args: ExportArgs) -> Result<()> {
         return Err(salvage_undecodable(&args.out, err, !args.include_secrets));
     }
 
-    let _ = fs::remove_file(args.out.join("_undecodable.json"));
+    // A body saved by an earlier failed run would otherwise outlive the fix that made this run
+    // succeed.
+    let stale = args.out.join(UNDECODABLE);
+    if let Err(e) = fs::remove_file(&stale)
+        && e.kind() != io::ErrorKind::NotFound
+    {
+        return Err(anyhow::Error::new(e).context(format!("remove {}", stale.display())));
+    }
     let removed = writer.prune()?;
     info!(
         files = writer.written.len(),
@@ -422,7 +432,7 @@ fn salvage_undecodable(out: &Path, err: anyhow::Error, redact_body: bool) -> any
     else {
         return err;
     };
-    let path = out.join("_undecodable.json");
+    let path = out.join(UNDECODABLE);
     let text = match serde_json::from_slice::<Value>(bytes) {
         Ok(mut v) => {
             if redact_body {

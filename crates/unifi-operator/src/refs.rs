@@ -11,26 +11,15 @@ use serde_json::{Map, Value};
 
 use crate::reconcile::Error;
 
-/// Kinds a reference field can point at, derived from the field's name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Kinds a reference field can point at, derived from the field's name. Displays as the
+/// Kubernetes kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::Display)]
 pub enum RefKind {
     Network,
     FirewallZone,
     FirewallPolicy,
     TrafficMatchingList,
     AclRule,
-}
-
-impl RefKind {
-    pub fn kind_name(self) -> &'static str {
-        match self {
-            RefKind::Network => "Network",
-            RefKind::FirewallZone => "FirewallZone",
-            RefKind::FirewallPolicy => "FirewallPolicy",
-            RefKind::TrafficMatchingList => "TrafficMatchingList",
-            RefKind::AclRule => "AclRule",
-        }
-    }
 }
 
 /// Which kind a `…Ref(s)` key refers to. `zoneRef` and `sourceFirewallZoneRef` are zones,
@@ -81,7 +70,7 @@ pub async fn resolve_refs(value: &mut Value, resolver: &impl Resolver) -> Result
                 Some(id) => ids.push(id),
                 None => {
                     return Err(Error::UnresolvedRef {
-                        kind: p.kind.kind_name(),
+                        kind: p.kind,
                         name: name.clone(),
                     });
                 }
@@ -294,8 +283,12 @@ mod tests {
     async fn unresolved_reference_is_an_error() {
         let mut v = json!({"zoneRef": {"name": "missing"}});
         let err = resolve_refs(&mut v, &Table(vec![])).await.unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "FirewallZone \"missing\" not found or has no external name yet"
+        );
         assert!(
-            matches!(err, Error::UnresolvedRef { kind: "FirewallZone", name } if name == "missing")
+            matches!(err, Error::UnresolvedRef { kind: RefKind::FirewallZone, name } if name == "missing")
         );
     }
 

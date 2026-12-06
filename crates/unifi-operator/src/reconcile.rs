@@ -5,7 +5,13 @@
 //! (resolving references), find the console object by external name, then create, update,
 //! or only report, as `spec.managementPolicies` allows. The outcome lands in `status`.
 
-use std::{collections::HashMap, fmt::Debug, future::Future, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    fmt::Debug,
+    future::Future,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
 
 use futures::StreamExt;
 use kube::{
@@ -21,19 +27,18 @@ use kube::{
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use tokio::sync::Mutex;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use crate::{
     FINALIZER, MANAGER, annotations,
     crd::{
-        Condition, DeletionPolicy, ManagementPolicies, ManagementPolicy, ProviderConfigRef,
-        condition, merge_conditions, parse_duration,
+        Condition, ConditionType, DeletionPolicy, ManagementPolicies, ManagementPolicy,
+        ProviderConfigRef, Reason, merge_conditions, parse_duration,
     },
     kinds::KubeResolver,
     provider::Providers,
-    refs::{diff, resolve_refs},
+    refs::{RefKind, diff, resolve_refs},
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -47,7 +52,7 @@ pub enum Error {
     #[error("invalid spec: {0}")]
     Invalid(String),
     #[error("{kind} {name:?} not found or has no external name yet")]
-    UnresolvedRef { kind: &'static str, name: String },
+    UnresolvedRef { kind: RefKind, name: String },
     #[error("serialization: {0}")]
     Serde(#[from] serde_json::Error),
     #[error("finalizer: {0}")]
@@ -67,6 +72,8 @@ pub struct Context {
     pub kube: kube::Client,
     pub providers: Providers,
     pub default_poll: Duration,
+    /// Consecutive failures per object, for [`error_policy`]'s backoff. Never held across an
+    /// await, hence a std mutex.
     failures: Mutex<HashMap<String, u32>>,
 }
 
@@ -78,6 +85,11 @@ impl Context {
             default_poll,
             failures: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Poisoning cannot leave the counters half-updated, so the map stays usable.
+    fn failures(&self) -> MutexGuard<'_, HashMap<String, u32>> {
+        self.failures.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -183,9 +195,9 @@ pub async fn reconcile<K: External>(obj: Arc<K>, ctx: Arc<Context>) -> Result<Ac
         || obj.management_policies().is_paused();
     if paused {
         let conditions = vec![Condition::new(
-            condition::SYNCED,
+            ConditionType::Synced,
             false,
-            condition::RECONCILE_PAUSED,
+            Reason::ReconcilePaused,
             "reconciliation paused",
         )];
         write_managed_status(&api, &obj, None, obj.external_name(), conditions).await?;
@@ -201,9 +213,9 @@ pub async fn reconcile<K: External>(obj: Arc<K>, ctx: Arc<Context>) -> Result<Ac
                     Ok(action) => Ok(action),
                     Err(e) => {
                         let conditions = vec![Condition::new(
-                            condition::SYNCED,
+                            ConditionType::Synced,
                             false,
-                            condition::RECONCILE_ERROR,
+                            Reason::ReconcileError,
                             e.to_string(),
                         )];
                         if let Err(w) =
@@ -224,7 +236,7 @@ pub async fn reconcile<K: External>(obj: Arc<K>, ctx: Arc<Context>) -> Result<Ac
     let key = format!("{}/{namespace}/{}", K::kind(&()), obj.name_any());
     match result {
         Ok(action) => {
-            ctx.failures.lock().await.remove(&key);
+            ctx.failures().remove(&key);
             Ok(action)
         }
         Err(kube::runtime::finalizer::Error::ApplyFailed(e))
@@ -274,91 +286,69 @@ async fn apply<K: External>(api: &Api<K>, obj: &K, ctx: &Context) -> Result<Acti
     }
 
     let mut conditions = Vec::new();
-    let generation_note = String::new();
-    match observed {
-        None => {
-            if K::SUPPORTS_CREATE && policies.allows(ManagementPolicy::Create) {
-                let created = K::create(&cx, desired.clone()).await?;
-                external = K::external_name_of(&created);
-                let id = external.clone().ok_or_else(|| {
-                    Error::Invalid("console returned a created object without an id".into())
-                })?;
-                info!(kind = K::kind(&()).as_ref(), name, external = %id, "created");
-                set_external_name(api, &name, &id).await?;
-                conditions.push(Condition::new(
-                    condition::READY,
-                    true,
-                    condition::AVAILABLE,
-                    "",
-                ));
-                conditions.push(Condition::new(
-                    condition::UP_TO_DATE,
-                    true,
-                    condition::IN_SYNC,
-                    "",
-                ));
-                observed = Some(created);
-            } else {
-                let why = match &external {
-                    Some(id) => format!("console has no object {id}"),
-                    None => "no matching console object; set the external-name annotation or allow Create".into(),
-                };
-                conditions.push(Condition::new(
-                    condition::READY,
-                    false,
-                    condition::UNAVAILABLE,
-                    why,
-                ));
-            }
+    match plan(
+        observed.as_ref(),
+        &desired,
+        external.as_deref(),
+        policies,
+        K::SUPPORTS_CREATE,
+    )? {
+        Step::Create => {
+            let created = K::create(&cx, desired.clone()).await?;
+            let id = K::external_name_of(&created).ok_or_else(|| {
+                Error::Invalid("console returned a created object without an id".into())
+            })?;
+            info!(kind = K::kind(&()).as_ref(), name, external = %id, "created");
+            set_external_name(api, &name, &id).await?;
+            external = Some(id);
+            conditions.push(ready());
+            conditions.push(in_sync());
+            observed = Some(created);
         }
-        Some(ref current) => {
-            let drift = diff(&desired, current);
-            if drift.is_empty() {
-                conditions.push(Condition::new(
-                    condition::UP_TO_DATE,
-                    true,
-                    condition::IN_SYNC,
-                    "",
-                ));
-            } else if policies.allows(ManagementPolicy::Update) {
-                let id = external
-                    .clone()
-                    .ok_or_else(|| Error::Invalid("update without external name".into()))?;
-                let updated = K::update(&cx, &id, desired.clone()).await?;
-                info!(kind = K::kind(&()).as_ref(), name, external = %id, fields = ?drift, "updated");
-                let remaining = diff(&desired, &updated);
-                conditions.push(if remaining.is_empty() {
-                    Condition::new(condition::UP_TO_DATE, true, condition::IN_SYNC, "")
-                } else {
-                    Condition::new(
-                        condition::UP_TO_DATE,
-                        false,
-                        condition::DRIFT,
-                        format!("differs after update at {}", summarize(&remaining)),
-                    )
-                });
-                observed = Some(updated);
-            } else {
-                conditions.push(Condition::new(
-                    condition::UP_TO_DATE,
-                    false,
-                    condition::UPDATE_NOT_ALLOWED,
-                    format!("console differs at {}", summarize(&drift)),
-                ));
-            }
+        Step::Missing { why } => {
             conditions.push(Condition::new(
-                condition::READY,
-                true,
-                condition::AVAILABLE,
-                "",
+                ConditionType::Ready,
+                false,
+                Reason::Unavailable,
+                why,
+            ));
+        }
+        Step::InSync => {
+            conditions.push(ready());
+            conditions.push(in_sync());
+        }
+        Step::Update { id, drift } => {
+            let updated = K::update(&cx, &id, desired.clone()).await?;
+            info!(kind = K::kind(&()).as_ref(), name, external = %id, fields = ?drift, "updated");
+            let remaining = diff(&desired, &updated);
+            conditions.push(ready());
+            conditions.push(if remaining.is_empty() {
+                in_sync()
+            } else {
+                Condition::new(
+                    ConditionType::UpToDate,
+                    false,
+                    Reason::Drift,
+                    format!("differs after update at {}", summarize(&remaining)),
+                )
+            });
+            observed = Some(updated);
+        }
+        Step::Drift { drift } => {
+            conditions.push(ready());
+            conditions.push(Condition::new(
+                ConditionType::UpToDate,
+                false,
+                Reason::UpdateNotAllowed,
+                format!("console differs at {}", summarize(&drift)),
             ));
         }
     }
     conditions.push(Condition::new(
-        condition::SYNCED,
+        ConditionType::Synced,
         true,
-        condition::RECONCILE_SUCCESS,
-        generation_note,
+        Reason::ReconcileSuccess,
+        "",
     ));
 
     let at_provider = observed.map(|mut v| {
@@ -391,7 +381,63 @@ async fn cleanup<K: External>(obj: &K, ctx: &Context) -> Result<Action, Error> {
     Ok(Action::await_change())
 }
 
-/// Exponential backoff per object: 5 s, 10 s, … capped at 10 min.
+fn ready() -> Condition {
+    Condition::new(ConditionType::Ready, true, Reason::Available, "")
+}
+
+fn in_sync() -> Condition {
+    Condition::new(ConditionType::UpToDate, true, Reason::InSync, "")
+}
+
+/// What to do about the console object, from what was observed and what the management
+/// policies allow. Pure, so the lifecycle rules are testable without a cluster.
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    /// No console object, and the operator may create one.
+    Create,
+    /// No console object, and the operator may not create one.
+    Missing { why: String },
+    /// The console object matches `forProvider`.
+    InSync,
+    /// The console object differs, and the operator may update it.
+    Update { id: String, drift: Vec<String> },
+    /// The console object differs, and the operator may only report it.
+    Drift { drift: Vec<String> },
+}
+
+fn plan(
+    observed: Option<&Value>,
+    desired: &Value,
+    external: Option<&str>,
+    policies: &ManagementPolicies,
+    supports_create: bool,
+) -> Result<Step, Error> {
+    let Some(current) = observed else {
+        if supports_create && policies.allows(ManagementPolicy::Create) {
+            return Ok(Step::Create);
+        }
+        let why = match external {
+            Some(id) => format!("console has no object {id}"),
+            None => "no matching console object; set the external-name annotation or allow Create"
+                .into(),
+        };
+        return Ok(Step::Missing { why });
+    };
+    let drift = diff(desired, current);
+    if drift.is_empty() {
+        Ok(Step::InSync)
+    } else if policies.allows(ManagementPolicy::Update) {
+        let id = external.ok_or_else(|| Error::Invalid("update without external name".into()))?;
+        Ok(Step::Update {
+            id: id.to_string(),
+            drift,
+        })
+    } else {
+        Ok(Step::Drift { drift })
+    }
+}
+
+/// Exponential backoff per object: 5 s, 10 s, 20 s, … capped at 10 min.
 pub fn error_policy<K: External>(obj: Arc<K>, err: &Error, ctx: Arc<Context>) -> Action {
     let key = format!(
         "{}/{}/{}",
@@ -400,31 +446,20 @@ pub fn error_policy<K: External>(obj: Arc<K>, err: &Error, ctx: Arc<Context>) ->
         obj.name_any()
     );
     let attempts = {
-        let mut failures = ctx.failures.blocking_lock_owned_fallback();
+        let mut failures = ctx.failures();
         let n = failures.entry(key).or_insert(0);
         *n = n.saturating_add(1);
         *n
     };
-    let secs = 5u64.saturating_mul(1u64 << attempts.min(7)).min(600);
-    warn!(kind = K::kind(&()).as_ref(), name = obj.name_any(), attempts, error = %err, retry_in_s = secs, "reconcile failed");
-    Action::requeue(Duration::from_secs(secs))
+    let delay = backoff(attempts);
+    warn!(kind = K::kind(&()).as_ref(), name = obj.name_any(), attempts, error = %err, retry_in_s = delay.as_secs(), "reconcile failed");
+    Action::requeue(delay)
 }
 
-trait BlockingLock<T> {
-    fn blocking_lock_owned_fallback(&self) -> tokio::sync::MutexGuard<'_, T>;
-}
-
-impl<T> BlockingLock<T> for Mutex<T> {
-    /// `error_policy` is synchronous; the map is only touched briefly, so a try-lock with a
-    /// short spin is enough and never blocks the runtime.
-    fn blocking_lock_owned_fallback(&self) -> tokio::sync::MutexGuard<'_, T> {
-        loop {
-            if let Ok(g) = self.try_lock() {
-                return g;
-            }
-            std::thread::yield_now();
-        }
-    }
+/// Delay before retry number `attempt` (counted from 1).
+fn backoff(attempt: u32) -> Duration {
+    let doublings = attempt.saturating_sub(1).min(7);
+    Duration::from_secs(5u64.saturating_mul(1u64 << doublings).min(600))
 }
 
 fn poll_interval<K: ManagedResource>(obj: &K, ctx: &Context) -> Duration {
@@ -506,4 +541,107 @@ where
             }
         })
         .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn policies(list: &[ManagementPolicy]) -> ManagementPolicies {
+        ManagementPolicies(list.to_vec())
+    }
+
+    #[test]
+    fn missing_object_is_created_only_when_allowed() {
+        let desired = json!({"name": "iot"});
+        let all = ManagementPolicies::default();
+        assert_eq!(
+            plan(None, &desired, None, &all, true).unwrap(),
+            Step::Create
+        );
+        assert_eq!(
+            plan(None, &desired, None, &all, false).unwrap(),
+            Step::Missing {
+                why: "no matching console object; set the external-name annotation or allow Create"
+                    .into()
+            },
+            "orderings are never created"
+        );
+        let observe = policies(&[ManagementPolicy::Observe]);
+        assert_eq!(
+            plan(None, &desired, Some("x"), &observe, true).unwrap(),
+            Step::Missing {
+                why: "console has no object x".into()
+            }
+        );
+    }
+
+    #[test]
+    fn drift_is_fixed_only_when_update_is_allowed() {
+        let desired = json!({"name": "iot", "networkIds": ["a", "b"]});
+        let current = json!({"id": "z", "name": "iot", "networkIds": ["a"]});
+        assert_eq!(
+            plan(
+                Some(&current),
+                &desired,
+                Some("z"),
+                &ManagementPolicies::default(),
+                true
+            )
+            .unwrap(),
+            Step::Update {
+                id: "z".into(),
+                drift: vec!["networkIds[len 2 != 1]".into()]
+            }
+        );
+        assert_eq!(
+            plan(
+                Some(&current),
+                &desired,
+                Some("z"),
+                &policies(&[ManagementPolicy::Observe]),
+                true
+            )
+            .unwrap(),
+            Step::Drift {
+                drift: vec!["networkIds[len 2 != 1]".into()]
+            }
+        );
+        let same = json!({"id": "z", "name": "iot", "networkIds": ["a", "b"]});
+        assert_eq!(
+            plan(
+                Some(&same),
+                &desired,
+                Some("z"),
+                &ManagementPolicies::default(),
+                true
+            )
+            .unwrap(),
+            Step::InSync
+        );
+    }
+
+    #[test]
+    fn update_without_external_name_is_an_error() {
+        let desired = json!({"name": "iot"});
+        let current = json!({"name": "other"});
+        let err = plan(
+            Some(&current),
+            &desired,
+            None,
+            &ManagementPolicies::default(),
+            true,
+        )
+        .unwrap_err();
+        assert!(matches!(err, Error::Invalid(_)), "{err}");
+    }
+
+    #[test]
+    fn backoff_doubles_from_five_seconds_and_caps() {
+        let secs: Vec<u64> = (1..=10).map(|n| backoff(n).as_secs()).collect();
+        assert_eq!(secs, [5, 10, 20, 40, 80, 160, 320, 600, 600, 600]);
+        assert_eq!(backoff(u32::MAX).as_secs(), 600);
+    }
 }
