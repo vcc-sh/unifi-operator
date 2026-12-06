@@ -74,7 +74,7 @@ kind: FirewallZone
 metadata:
   name: iot
   annotations:
-    crossplane.io/external-name: 3f2b…          # console id; set to adopt an existing object
+    unifi.homelab.dev/external-name: 3f2b…      # console id; set to adopt an existing object
 spec:
   providerConfigRef: { name: default }
   managementPolicies: ["*"]                       # or ["Observe"], ["Observe", "Update"], …
@@ -97,6 +97,9 @@ Why Crossplane conventions rather than a Crossplane provider: a Crossplane provi
 written against crossplane-runtime (Go) and packaged as an xpkg; this controller is kube-rs and
 can run on a cluster without Crossplane installed. The field shapes are the same, so a later
 xpkg wrapper or Crossplane composition can consume these kinds unchanged.
+The annotations (`external-name`, `paused`, `poll-interval`) carry the same meanings as
+Crossplane's but live under the operator's own group; a bridge would mirror them into
+`crossplane.io/…` rather than this operator borrowing a domain it does not own.
 
 `ProviderConfig` holds the console URL and an optional site, and points at a Secret key holding
 the API key; `insecureSkipVerify` allows the factory self-signed certificate (a CA field is
@@ -118,7 +121,7 @@ the process down with a non-zero exit so Kubernetes restarts it.
 
 Observe → compare → act, gated by `managementPolicies`:
 
-1. Resolve the external id: the `crossplane.io/external-name` annotation, else `status`, else
+1. Resolve the external id: the `unifi.homelab.dev/external-name` annotation, else `status`, else
    (if `Create` is allowed) create and record the id in the annotation.
 2. GET the object. 404 with `Create` allowed: create. 404 otherwise: `Ready=False/Unavailable`.
 3. Compare the API's current object with `forProvider` field by field, ignoring server-managed
