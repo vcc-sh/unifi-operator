@@ -80,15 +80,54 @@ pub enum DeletionPolicy {
     Delete,
 }
 
+/// The conditions every managed resource reports. Sorted in this order in `status.conditions`.
+#[derive(
+    Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord,
+)]
+pub enum ConditionType {
+    /// The console object exists.
+    Ready,
+    /// The last reconcile completed.
+    Synced,
+    /// Operator-specific: the console object matches `forProvider`.
+    UpToDate,
+}
+
+/// `metav1.ConditionStatus`.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+pub enum ConditionStatus {
+    True,
+    False,
+    Unknown,
+}
+
+impl From<bool> for ConditionStatus {
+    fn from(value: bool) -> Self {
+        if value { Self::True } else { Self::False }
+    }
+}
+
+/// Why a condition has its status.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+pub enum Reason {
+    Available,
+    Unavailable,
+    ReconcileSuccess,
+    ReconcileError,
+    ReconcilePaused,
+    InSync,
+    Drift,
+    UpdateNotAllowed,
+}
+
 /// A status condition, in the shape of `metav1.Condition`.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Condition {
     #[serde(rename = "type")]
-    pub type_: String,
-    /// `True`, `False` or `Unknown`.
-    pub status: String,
-    pub reason: String,
+    pub type_: ConditionType,
+    pub status: ConditionStatus,
+    pub reason: Reason,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -98,11 +137,16 @@ pub struct Condition {
 }
 
 impl Condition {
-    pub fn new(type_: &str, status: bool, reason: &str, message: impl Into<String>) -> Self {
+    pub fn new(
+        type_: ConditionType,
+        status: impl Into<ConditionStatus>,
+        reason: Reason,
+        message: impl Into<String>,
+    ) -> Self {
         Self {
-            type_: type_.into(),
-            status: if status { "True" } else { "False" }.into(),
-            reason: reason.into(),
+            type_,
+            status: status.into(),
+            reason,
             message: message.into(),
             last_transition_time: None,
             observed_generation: None,
@@ -110,27 +154,8 @@ impl Condition {
     }
 
     pub fn is_true(&self) -> bool {
-        self.status == "True"
+        self.status == ConditionStatus::True
     }
-}
-
-/// Condition type names and reasons.
-pub mod condition {
-    pub const READY: &str = "Ready";
-    pub const SYNCED: &str = "Synced";
-    /// Operator-specific: whether the console object matches `forProvider`.
-    pub const UP_TO_DATE: &str = "UpToDate";
-
-    pub const AVAILABLE: &str = "Available";
-    pub const CREATING: &str = "Creating";
-    pub const DELETING: &str = "Deleting";
-    pub const UNAVAILABLE: &str = "Unavailable";
-    pub const RECONCILE_SUCCESS: &str = "ReconcileSuccess";
-    pub const RECONCILE_ERROR: &str = "ReconcileError";
-    pub const RECONCILE_PAUSED: &str = "ReconcilePaused";
-    pub const IN_SYNC: &str = "InSync";
-    pub const DRIFT: &str = "Drift";
-    pub const UPDATE_NOT_ALLOWED: &str = "UpdateNotAllowed";
 }
 
 /// Merge new conditions into the existing list, keeping `lastTransitionTime` where status and
@@ -149,11 +174,12 @@ pub fn merge_conditions(
             .and_then(|e| e.last_transition_time.clone())
             .or_else(|| Some(now.clone()));
     }
-    new.sort_by(|a, b| a.type_.cmp(&b.type_));
+    new.sort_by_key(|c| c.type_);
     new
 }
 
-/// Parse a Go-style duration such as `5m`, `1h30m`, `90s`.
+/// Parse a Go-style duration such as `5m`, `1h30m`, `90s`. `None` for anything else,
+/// including values too large for a [`Duration`].
 pub fn parse_duration(s: &str) -> Option<Duration> {
     let s = s.trim();
     if s.is_empty() {
@@ -178,7 +204,7 @@ pub fn parse_duration(s: &str) -> Option<Duration> {
     if !number.is_empty() {
         return None;
     }
-    Some(Duration::from_secs_f64(total))
+    Duration::try_from_secs_f64(total).ok()
 }
 
 #[cfg(test)]
@@ -205,20 +231,36 @@ mod tests {
     }
 
     #[test]
+    fn conditions_serialize_like_metav1() {
+        let c = Condition::new(
+            ConditionType::UpToDate,
+            false,
+            Reason::UpdateNotAllowed,
+            "x",
+        );
+        assert_eq!(
+            serde_json::to_value(&c).unwrap(),
+            serde_json::json!({
+                "type": "UpToDate", "status": "False", "reason": "UpdateNotAllowed", "message": "x"
+            })
+        );
+    }
+
+    #[test]
     fn transition_time_survives_unchanged_conditions() {
         let old = vec![Condition {
             last_transition_time: Some("2026-01-01T00:00:00Z".into()),
-            ..Condition::new("Ready", true, "Available", "")
+            ..Condition::new(ConditionType::Ready, true, Reason::Available, "")
         }];
         let merged = merge_conditions(
             &old,
             vec![
-                Condition::new("Ready", true, "Available", "still fine"),
-                Condition::new("Synced", false, "ReconcileError", "boom"),
+                Condition::new(ConditionType::Synced, false, Reason::ReconcileError, "boom"),
+                Condition::new(ConditionType::Ready, true, Reason::Available, "still fine"),
             ],
             Some(3),
         );
-        assert_eq!(merged[0].type_, "Ready");
+        assert_eq!(merged[0].type_, ConditionType::Ready);
         assert_eq!(
             merged[0].last_transition_time.as_deref(),
             Some("2026-01-01T00:00:00Z")
@@ -234,5 +276,6 @@ mod tests {
         assert_eq!(parse_duration("90s"), Some(Duration::from_secs(90)));
         assert_eq!(parse_duration("5"), None);
         assert_eq!(parse_duration("5d"), None);
+        assert_eq!(parse_duration("100000000000000000000h"), None, "overflow");
     }
 }

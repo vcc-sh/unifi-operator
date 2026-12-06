@@ -2,9 +2,11 @@
 
 use std::time::Duration;
 
+use expunge::Expunge;
 use progenitor_client::ClientInfo;
 use reqwest::header::{ACCEPT, HeaderMap, HeaderName, HeaderValue};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::{
     Result, collect_all,
@@ -20,6 +22,37 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
 const API_KEY_HEADER: HeaderName = HeaderName::from_static("x-api-key");
 
+/// An Integration API key. Surrounding whitespace is trimmed. `Debug` prints `<expunged>`,
+/// [`Expunge::expunge`] replaces the key, and the memory is zeroized on drop (the `Expunge`
+/// derive moves the field out, so the drop guard sits on the field rather than the struct).
+#[derive(Clone, Expunge)]
+pub struct ApiKey(#[expunge(as = Zeroizing::new("<expunged>".to_string()))] Zeroizing<String>);
+
+impl ApiKey {
+    pub fn new(key: impl AsRef<str>) -> Self {
+        Self(Zeroizing::new(key.as_ref().trim().to_string()))
+    }
+
+    fn header_value(&self) -> Result<HeaderValue> {
+        let mut value = HeaderValue::from_str(&self.0)
+            .map_err(|_| Error::Config("API key contains invalid header characters".into()))?;
+        value.set_sensitive(true);
+        Ok(value)
+    }
+}
+
+impl From<String> for ApiKey {
+    fn from(key: String) -> Self {
+        Self::new(key)
+    }
+}
+
+impl From<&str> for ApiKey {
+    fn from(key: &str) -> Self {
+        Self::new(key)
+    }
+}
+
 /// A connected client. Wraps the generated client with the console's authentication and
 /// exposes the few operations that need no site context; everything else is reached through
 /// [`Client::raw`].
@@ -31,7 +64,7 @@ pub struct Client {
 impl Client {
     /// Start configuring a connection. `console` is the console's address (`https://10.0.0.1`
     /// or `https://console.example.net`); the integration path is appended when missing.
-    pub fn builder(console: impl Into<String>, api_key: impl Into<String>) -> ClientBuilder {
+    pub fn builder(console: impl Into<String>, api_key: impl Into<ApiKey>) -> ClientBuilder {
         ClientBuilder {
             console: console.into(),
             api_key: api_key.into(),
@@ -99,25 +132,13 @@ impl Client {
 }
 
 /// Configures and builds a [`Client`].
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct ClientBuilder {
     console: String,
-    api_key: String,
+    api_key: ApiKey,
     accept_invalid_certs: bool,
     timeout: Duration,
     user_agent: String,
-}
-
-impl std::fmt::Debug for ClientBuilder {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ClientBuilder")
-            .field("console", &self.console)
-            .field("api_key", &"<redacted>")
-            .field("accept_invalid_certs", &self.accept_invalid_certs)
-            .field("timeout", &self.timeout)
-            .field("user_agent", &self.user_agent)
-            .finish()
-    }
 }
 
 impl ClientBuilder {
@@ -144,10 +165,7 @@ impl ClientBuilder {
     /// Headers every request carries: the API key and `Accept: application/json`.
     pub fn default_headers(&self) -> Result<HeaderMap> {
         let mut headers = HeaderMap::new();
-        let mut key = HeaderValue::from_str(self.api_key.trim())
-            .map_err(|_| Error::Config("API key contains invalid header characters".into()))?;
-        key.set_sensitive(true);
-        headers.insert(API_KEY_HEADER, key);
+        headers.insert(API_KEY_HEADER, self.api_key.header_value()?);
         headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
         Ok(headers)
     }
@@ -235,6 +253,14 @@ mod tests {
     #[test]
     fn debug_hides_api_key() {
         let shown = format!("{:?}", Client::builder("h", "topsecret"));
-        assert!(!shown.contains("topsecret"));
+        assert!(!shown.contains("topsecret"), "{shown}");
+        assert_eq!(format!("{:?}", ApiKey::new(" topsecret ")), "<expunged>");
+        assert_eq!(ApiKey::new(" k\n").header_value().unwrap(), "k");
+    }
+
+    #[test]
+    fn expunged_key_is_replaced() {
+        let key = ApiKey::new("topsecret").expunge();
+        assert_eq!(key.header_value().unwrap(), "<expunged>");
     }
 }

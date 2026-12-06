@@ -15,7 +15,7 @@ mod error;
 mod page;
 pub mod redact;
 
-pub use client::{Client, ClientBuilder, DEFAULT_TIMEOUT, INTEGRATION_PATH};
+pub use client::{ApiKey, Client, ClientBuilder, DEFAULT_TIMEOUT, INTEGRATION_PATH};
 pub use error::{ApiResponse, Error, Result};
 pub use generated::{builder, types};
 pub use page::{MAX_PAGE_SIZE, Page, PageParts, collect_all};

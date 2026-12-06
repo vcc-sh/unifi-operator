@@ -21,7 +21,7 @@ use kube::{
 };
 use serde_json::json;
 use unifi_operator::{
-    crd::{ManagementPolicy, condition},
+    crd::{ConditionType, ManagementPolicy, Reason},
     kinds::{self, FirewallZone},
     reconcile::{Context, reconcile},
 };
@@ -185,13 +185,13 @@ async fn observe_then_update_a_firewall_zone() {
     // First pass adds the finalizer, second reconciles.
     let observed = run(ctx.clone(), 2).await;
     let status = observed.status.clone().expect("status written");
-    let cond = |t: &str| {
+    let cond = |t: ConditionType| {
         status
             .conditions
             .iter()
             .find(|c| c.type_ == t)
             .cloned()
-            .unwrap_or_else(|| panic!("no {t} condition"))
+            .unwrap_or_else(|| panic!("no {t:?} condition"))
     };
     assert_eq!(
         status.external_name.as_deref(),
@@ -199,14 +199,14 @@ async fn observe_then_update_a_firewall_zone() {
         "adopted by name"
     );
     assert!(
-        cond(condition::SYNCED).is_true(),
+        cond(ConditionType::Synced).is_true(),
         "{:?}",
-        cond(condition::SYNCED)
+        cond(ConditionType::Synced)
     );
-    assert!(cond(condition::READY).is_true());
-    let up_to_date = cond(condition::UP_TO_DATE);
+    assert!(cond(ConditionType::Ready).is_true());
+    let up_to_date = cond(ConditionType::UpToDate);
     assert!(!up_to_date.is_true());
-    assert_eq!(up_to_date.reason, condition::UPDATE_NOT_ALLOWED);
+    assert_eq!(up_to_date.reason, Reason::UpdateNotAllowed);
     assert!(
         up_to_date.message.contains("networkIds"),
         "{}",
@@ -235,7 +235,7 @@ async fn observe_then_update_a_firewall_zone() {
     let up_to_date = status
         .conditions
         .iter()
-        .find(|c| c.type_ == condition::UP_TO_DATE)
+        .find(|c| c.type_ == ConditionType::UpToDate)
         .unwrap();
     assert!(up_to_date.is_true(), "{up_to_date:?}");
     console.verify().await;

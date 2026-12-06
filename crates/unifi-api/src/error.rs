@@ -1,5 +1,7 @@
 //! One error type over the generated client's, with the console's error body decoded.
 
+use std::fmt;
+
 use bytes::Bytes;
 use progenitor_client::ResponseValue;
 use reqwest::StatusCode;
@@ -7,7 +9,7 @@ use reqwest::StatusCode;
 use crate::types::ErrorMessage;
 
 /// Errors from building a client or calling the API.
-#[derive(Debug, thiserror::Error)]
+#[derive(thiserror::Error)]
 pub enum Error {
     /// The console answered with an error it described (the documented `Error Message` body).
     #[error("{status}: {}", describe(.body))]
@@ -34,6 +36,33 @@ pub enum Error {
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// Hand-written so the undecodable body in [`Error::Decode`] is never printed: it is a console
+/// object and may hold passphrases. `unifictl` saves it redacted instead.
+impl fmt::Debug for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Api { status, body } => f
+                .debug_struct("Api")
+                .field("status", status)
+                .field("body", body)
+                .finish(),
+            Error::Unexpected { status, body } => f
+                .debug_struct("Unexpected")
+                .field("status", status)
+                .field("body", body)
+                .finish(),
+            Error::InvalidRequest(s) => f.debug_tuple("InvalidRequest").field(s).finish(),
+            Error::Transport(e) => f.debug_tuple("Transport").field(e).finish(),
+            Error::Decode(body, source) => f
+                .debug_struct("Decode")
+                .field("body_len", &body.len())
+                .field("source", source)
+                .finish(),
+            Error::Config(s) => f.debug_tuple("Config").field(s).finish(),
+        }
+    }
+}
 
 fn describe(body: &ErrorMessage) -> String {
     let mut s = body.status_name.clone().unwrap_or_default();
@@ -157,6 +186,15 @@ mod tests {
             err.to_string(),
             "404 Not Found: NOT_FOUND: Network not found"
         );
+    }
+
+    #[test]
+    fn decode_debug_omits_the_body() {
+        let body = Bytes::from_static(br#"{"passphrase":"hunter2"}"#);
+        let source = serde_json::from_slice::<u8>(&body).unwrap_err();
+        let shown = format!("{:?}", Error::Decode(body, source));
+        assert!(!shown.contains("hunter2"), "{shown}");
+        assert!(shown.contains("body_len: 24"), "{shown}");
     }
 
     #[test]

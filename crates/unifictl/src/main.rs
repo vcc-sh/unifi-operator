@@ -63,7 +63,7 @@ impl Connection {
                 "API key missing: set UNIFI_API_KEY, UNIFI_API_KEY_FILE or pass --api-key-file"
             ),
         };
-        Ok(Client::builder(console, api_key.trim())
+        Ok(Client::builder(console, api_key)
             .accept_invalid_certs(self.insecure)
             .user_agent(concat!("unifictl/", env!("CARGO_PKG_VERSION")))
             .build()?)

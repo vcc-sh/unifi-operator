@@ -8,13 +8,14 @@ use std::{
 
 use k8s_openapi::api::core::v1::Secret;
 use kube::{Api, ResourceExt, runtime::controller::Action};
-use tokio::sync::Mutex;
+use parking_lot::Mutex;
 use tracing::{info, warn};
 use unifi_api::Client;
-use uuid::Uuid;
 
 use crate::{
-    crd::{Condition, ProviderConfig, ProviderConfigStatus, condition, merge_conditions},
+    crd::{
+        Condition, ConditionType, ProviderConfig, ProviderConfigStatus, Reason, merge_conditions,
+    },
     reconcile::{Context, Error, ExternalContext, write_status},
 };
 
@@ -22,6 +23,7 @@ use crate::{
 /// after [`Providers::TTL`] so a changed site list is noticed.
 #[derive(Default)]
 pub struct Providers {
+    /// Never held across an await, hence a plain mutex.
     cache: Mutex<HashMap<(String, String), Cached>>,
 }
 
@@ -62,7 +64,7 @@ impl Providers {
             secret.resource_version().unwrap_or_default(),
         );
         let key = (namespace.to_string(), name.to_string());
-        if let Some(c) = self.cache.lock().await.get(&key)
+        if let Some(c) = self.cache.lock().get(&key)
             && c.version == version
             && c.since.elapsed() < Self::TTL
         {
@@ -92,7 +94,7 @@ impl Providers {
             site: site.id,
             site_name: site.name,
         };
-        self.cache.lock().await.insert(
+        self.cache.lock().insert(
             key,
             Cached {
                 version,
@@ -103,10 +105,9 @@ impl Providers {
         Ok(context)
     }
 
-    pub async fn forget(&self, namespace: &str, name: &str) {
+    pub fn forget(&self, namespace: &str, name: &str) {
         self.cache
             .lock()
-            .await
             .remove(&(namespace.to_string(), name.to_string()));
     }
 }
@@ -118,7 +119,7 @@ pub async fn reconcile_provider_config(
 ) -> Result<Action, Error> {
     let namespace = config.namespace().unwrap_or_default();
     let name = config.name_any();
-    ctx.providers.forget(&namespace, &name).await;
+    ctx.providers.forget(&namespace, &name);
     let api: Api<ProviderConfig> = Api::namespaced(ctx.kube.clone(), &namespace);
     let existing = config
         .status
@@ -142,9 +143,9 @@ pub async fn reconcile_provider_config(
             conditions: merge_conditions(
                 existing,
                 vec![Condition::new(
-                    condition::READY,
+                    ConditionType::Ready,
                     true,
-                    condition::AVAILABLE,
+                    Reason::Available,
                     format!("Network {version}, site {}", cx.site_name),
                 )],
                 generation,
@@ -156,9 +157,9 @@ pub async fn reconcile_provider_config(
                 conditions: merge_conditions(
                     existing,
                     vec![Condition::new(
-                        condition::READY,
+                        ConditionType::Ready,
                         false,
-                        condition::UNAVAILABLE,
+                        Reason::Unavailable,
                         e.to_string(),
                     )],
                     generation,
@@ -172,10 +173,4 @@ pub async fn reconcile_provider_config(
         Ok(_) => Duration::from_secs(600),
         Err(_) => Duration::from_secs(60),
     }))
-}
-
-/// A site id for tests and tools that bypass the cache.
-pub fn uuid_of(s: &str) -> Result<Uuid, Error> {
-    s.parse()
-        .map_err(|_| Error::Invalid(format!("{s:?} is not a UUID")))
 }
