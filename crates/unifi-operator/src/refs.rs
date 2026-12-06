@@ -104,6 +104,19 @@ pub async fn resolve_refs(value: &mut Value, resolver: &impl Resolver) -> Result
     Ok(())
 }
 
+/// Every `(kind, name)` referenced under `value`, for finding dependents of a resource.
+pub fn references(value: &Value) -> Vec<(RefKind, String)> {
+    let mut pending = Vec::new();
+    // Malformed references are reported by `resolve_refs`; here they just do not count.
+    if collect(value, String::new(), &mut pending).is_err() {
+        return Vec::new();
+    }
+    pending
+        .into_iter()
+        .flat_map(|p| p.names.into_iter().map(move |n| (p.kind, n)))
+        .collect()
+}
+
 /// Id list a plural reference feeds: `fooIds` when the object has it (or has neither), else
 /// `foo` for lists that already carry ids in their own name (`afterSystemDefined`).
 fn plural_target(object: &Map<String, Value>, base: &str) -> String {

@@ -14,15 +14,17 @@ use kube::{
     api::{Patch, PatchParams},
     core::NamespaceResourceScope,
     runtime::{
-        Controller,
+        Controller, controller,
         controller::Action,
         finalizer::{Event, finalizer},
+        reflector::{ObjectRef, Store},
         watcher,
     },
 };
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
@@ -30,11 +32,11 @@ use crate::{
     FINALIZER, MANAGER, annotations,
     crd::{
         Condition, ConditionType, DeletionPolicy, ManagementPolicies, ManagementPolicy,
-        ProviderConfigRef, Reason, merge_conditions,
+        ProviderConfig, ProviderConfigRef, Reason, merge_conditions,
     },
-    kinds::KubeResolver,
+    kinds::{AclRule, FirewallPolicy, FirewallZone, KubeResolver, Network, TrafficMatchingList},
     provider::Providers,
-    refs::{RefKind, diff, resolve_refs},
+    refs::{RefKind, diff, kind_for, references, resolve_refs},
     secrets::{KubeSecretResolver, Sensitive, resolve_secret_refs},
 };
 
@@ -251,12 +253,23 @@ async fn apply<K: External>(api: &Api<K>, obj: &K, ctx: &Context) -> Result<Acti
     // Desired state: forProvider with references and secrets resolved, validated through the
     // API type. Guarded from the moment it holds secrets.
     let mut raw = serde_json::to_value(obj.params())?;
-    resolve_refs(&mut raw, &KubeResolver::new(ctx.kube.clone(), &namespace)).await?;
-    resolve_secret_refs(
-        &mut raw,
-        &KubeSecretResolver::new(ctx.kube.clone(), &namespace),
-    )
-    .await?;
+    let resolved = async {
+        resolve_refs(&mut raw, &KubeResolver::new(ctx.kube.clone(), &namespace)).await?;
+        resolve_secret_refs(
+            &mut raw,
+            &KubeSecretResolver::new(ctx.kube.clone(), &namespace),
+        )
+        .await
+    }
+    .await;
+    if let Err(e) = resolved {
+        let Some(waiting) = waiting_on(&e) else {
+            return Err(e);
+        };
+        info!(kind = K::kind(&()).as_ref(), name, on = %e, "waiting");
+        write_managed_status(api, obj, None, obj.external_name(), vec![waiting]).await?;
+        return Ok(Action::requeue(WAIT_FOR_REFERENCE));
+    }
     let raw = Sensitive::new(raw);
     let body = K::Body::deserialize(&*raw).map_err(|e| {
         Error::Invalid(format!("forProvider does not form a valid API object: {e}"))
@@ -375,6 +388,29 @@ async fn cleanup<K: External>(obj: &K, ctx: &Context) -> Result<Action, Error> {
         );
     }
     Ok(Action::await_change())
+}
+
+/// How soon a resource waiting on a reference is checked again. Short, because the watches on
+/// referenced kinds usually wake it earlier; this is the fallback.
+const WAIT_FOR_REFERENCE: Duration = Duration::from_secs(30);
+
+/// The condition to report when `err` means "not yet" rather than "failed": a referenced
+/// resource has no external name, or a referenced Secret does not exist.
+fn waiting_on(err: &Error) -> Option<Condition> {
+    match err {
+        Error::UnresolvedRef { .. } | Error::UnresolvedSecret { .. } => Some(Condition::new(
+            ConditionType::Ready,
+            false,
+            Reason::ReferenceNotReady,
+            err.to_string(),
+        )),
+        Error::Kube(_)
+        | Error::Api(_)
+        | Error::Provider(_)
+        | Error::Invalid(_)
+        | Error::Serde(_)
+        | Error::Finalizer(_) => None,
+    }
 }
 
 fn ready() -> Condition {
@@ -533,18 +569,137 @@ where
 }
 
 /// Run the controller for one kind until shutdown.
-pub async fn run_controller<K: External>(ctx: Arc<Context>)
+/// Kinds that `K`'s `forProvider` can reference, read from its CRD schema (`…Ref`/`…Refs`
+/// property names), so the watches below stay in step with the generated types.
+pub fn referenced_kinds<K: ManagedResource>() -> Vec<RefKind> {
+    fn walk(node: &Value, out: &mut Vec<RefKind>) {
+        match node {
+            Value::Object(map) => {
+                if let Some(Value::Object(props)) = map.get("properties") {
+                    for (key, prop) in props {
+                        if (key.ends_with("Ref") || key.ends_with("Refs"))
+                            && !key.ends_with("SecretRef")
+                            && let Some(kind) = kind_for(key)
+                            && !out.contains(&kind)
+                        {
+                            out.push(kind);
+                        }
+                        walk(prop, out);
+                    }
+                }
+                map.iter()
+                    .filter(|(k, _)| *k != "properties")
+                    .for_each(|(_, v)| walk(v, out));
+            }
+            Value::Array(items) => items.iter().for_each(|v| walk(v, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    if let Ok(crd) = serde_json::to_value(K::crd()) {
+        walk(&crd, &mut out);
+    }
+    out
+}
+
+/// Resources in `store` that reference `(kind, name)` in `namespace`.
+fn dependents<K: ManagedResource>(
+    store: &Store<K>,
+    kind: RefKind,
+    namespace: Option<&str>,
+    name: &str,
+) -> Vec<ObjectRef<K>> {
+    store
+        .state()
+        .into_iter()
+        .filter(|obj| obj.namespace().as_deref() == namespace)
+        .filter(|obj| {
+            serde_json::to_value(obj.params()).is_ok_and(|params| {
+                references(&params)
+                    .iter()
+                    .any(|(k, n)| *k == kind && n == name)
+            })
+        })
+        .map(|obj| ObjectRef::from_obj(&*obj))
+        .collect()
+}
+
+/// Re-reconcile the `K`s that reference an `R` whenever that `R` changes (it may just have
+/// gained its external name).
+fn watch_referenced<K: External, R: ManagedResource>(
+    controller: Controller<K>,
+    kube: &kube::Client,
+    kind: RefKind,
+) -> Controller<K>
+where
+    K::DynamicType: Default + Debug + Clone + Eq + std::hash::Hash + Unpin,
+{
+    let store = controller.store();
+    controller.watches(
+        Api::<R>::all(kube.clone()),
+        watcher::Config::default(),
+        move |referenced: R| {
+            dependents(
+                &store,
+                kind,
+                referenced.namespace().as_deref(),
+                &referenced.name_any(),
+            )
+        },
+    )
+}
+
+/// Run the controller for one kind until `shutdown` is cancelled (in-flight reconciles finish
+/// first) or its watch stream ends.
+pub async fn run_controller<K: External>(ctx: Arc<Context>, shutdown: CancellationToken)
 where
     K::DynamicType: Default + Debug + Clone + Eq + std::hash::Hash + Unpin,
 {
     let api: Api<K> = Api::all(ctx.kube.clone());
-    info!(kind = K::kind(&()).as_ref(), "watching");
-    Controller::new(api, watcher::Config::default())
-        .shutdown_on_signal()
+    let referenced = referenced_kinds::<K>();
+    info!(kind = K::kind(&()).as_ref(), ?referenced, "watching");
+    let mut controller = Controller::new(api, watcher::Config::default());
+    for kind in referenced {
+        controller = match kind {
+            RefKind::Network => watch_referenced::<K, Network>(controller, &ctx.kube, kind),
+            RefKind::FirewallZone => {
+                watch_referenced::<K, FirewallZone>(controller, &ctx.kube, kind)
+            }
+            RefKind::FirewallPolicy => {
+                watch_referenced::<K, FirewallPolicy>(controller, &ctx.kube, kind)
+            }
+            RefKind::TrafficMatchingList => {
+                watch_referenced::<K, TrafficMatchingList>(controller, &ctx.kube, kind)
+            }
+            RefKind::AclRule => watch_referenced::<K, AclRule>(controller, &ctx.kube, kind),
+        };
+    }
+    // A changed ProviderConfig (new console, rotated key) re-reconciles what uses it.
+    let store = controller.store();
+    controller = controller.watches(
+        Api::<ProviderConfig>::all(ctx.kube.clone()),
+        watcher::Config::default(),
+        move |config: ProviderConfig| {
+            let name = config.name_any();
+            store
+                .state()
+                .into_iter()
+                .filter(|obj| obj.namespace() == config.namespace())
+                .filter(|obj| obj.provider_config_ref().name == name)
+                .map(|obj| ObjectRef::from_obj(&*obj))
+                .collect::<Vec<_>>()
+        },
+    );
+    controller
+        .graceful_shutdown_on(shutdown.cancelled_owned())
         .run(reconcile::<K>, error_policy::<K>, ctx)
         .for_each(|outcome| async move {
             match outcome {
                 Ok((obj, action)) => debug!(object = %obj, ?action, "reconciled"),
+                // Already logged by the error policy with the retry delay.
+                Err(e @ controller::Error::ReconcilerFailed(..)) => {
+                    debug!(error = %e, "reconcile failed")
+                }
                 Err(e) => warn!(error = %e, "controller error"),
             }
         })
@@ -660,5 +815,97 @@ mod tests {
         let secs: Vec<u64> = (1..=10).map(|n| backoff(n).as_secs()).collect();
         assert_eq!(secs, [5, 10, 20, 40, 80, 160, 320, 600, 600, 600]);
         assert_eq!(backoff(u32::MAX).as_secs(), 600);
+    }
+
+    #[test]
+    fn unresolved_references_and_secrets_mean_waiting_not_failure() {
+        let waiting = waiting_on(&Error::UnresolvedRef {
+            kind: RefKind::Network,
+            name: "lan".into(),
+        })
+        .expect("a missing reference is waited for");
+        assert_eq!(waiting.type_, ConditionType::Ready);
+        assert_eq!(waiting.reason, Reason::ReferenceNotReady);
+        assert!(
+            waiting.message.contains("Network \"lan\""),
+            "{}",
+            waiting.message
+        );
+
+        let waiting = waiting_on(&Error::UnresolvedSecret {
+            name: "wifi".into(),
+            key: "home".into(),
+        })
+        .expect("a missing Secret is waited for");
+        assert_eq!(waiting.reason, Reason::ReferenceNotReady);
+
+        assert!(waiting_on(&Error::Invalid("bad".into())).is_none());
+        assert!(waiting_on(&Error::Provider("down".into())).is_none());
+    }
+
+    #[test]
+    fn referenced_kinds_come_from_the_schema() {
+        use crate::kinds::{
+            DnsPolicy, FirewallPolicy, FirewallPolicyOrdering, FirewallZone, Network, WifiBroadcast,
+        };
+        assert_eq!(referenced_kinds::<Network>(), [RefKind::FirewallZone]);
+        assert_eq!(referenced_kinds::<FirewallZone>(), [RefKind::Network]);
+        assert_eq!(referenced_kinds::<WifiBroadcast>(), [RefKind::Network]);
+        let policy = referenced_kinds::<FirewallPolicy>();
+        for kind in [
+            RefKind::Network,
+            RefKind::FirewallZone,
+            RefKind::TrafficMatchingList,
+        ] {
+            assert!(policy.contains(&kind), "{policy:?}");
+        }
+        let ordering = referenced_kinds::<FirewallPolicyOrdering>();
+        assert!(ordering.contains(&RefKind::FirewallPolicy), "{ordering:?}");
+        assert!(ordering.contains(&RefKind::FirewallZone), "{ordering:?}");
+        assert!(referenced_kinds::<DnsPolicy>().is_empty());
+    }
+
+    #[test]
+    fn dependents_are_found_through_the_store() {
+        use kube::runtime::reflector;
+
+        use crate::kinds::FirewallZone;
+
+        let zone = |ns: &str, name: &str, networks: &[&str]| -> FirewallZone {
+            serde_json::from_value(json!({
+                "apiVersion": "unifi.homelab.dev/v1alpha1", "kind": "FirewallZone",
+                "metadata": {"name": name, "namespace": ns, "uid": name},
+                "spec": {"forProvider": {
+                    "name": name,
+                    "networkRefs": networks.iter().map(|n| json!({"name": n})).collect::<Vec<_>>()
+                }}
+            }))
+            .expect("valid zone")
+        };
+        let (store, mut writer) = reflector::store::<FirewallZone>();
+        writer.apply_watcher_event(&watcher::Event::InitApply(zone(
+            "a",
+            "iot",
+            &["lan", "iot"],
+        )));
+        writer.apply_watcher_event(&watcher::Event::InitApply(zone("a", "work", &["work"])));
+        writer.apply_watcher_event(&watcher::Event::InitApply(zone("b", "other", &["lan"])));
+        writer.apply_watcher_event(&watcher::Event::InitDone);
+
+        let names = |refs: Vec<ObjectRef<FirewallZone>>| {
+            let mut n: Vec<String> = refs.into_iter().map(|r| r.name).collect();
+            n.sort();
+            n
+        };
+        assert_eq!(
+            names(dependents(&store, RefKind::Network, Some("a"), "lan")),
+            ["iot"]
+        );
+        assert_eq!(
+            names(dependents(&store, RefKind::Network, Some("b"), "lan")),
+            ["other"]
+        );
+        assert!(dependents(&store, RefKind::Network, Some("a"), "guest").is_empty());
+        assert!(dependents(&store, RefKind::FirewallZone, Some("a"), "lan").is_empty());
     }
 }

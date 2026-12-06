@@ -6,10 +6,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+use futures::StreamExt;
 use k8s_openapi::api::core::v1::Secret;
-use kube::{Api, ResourceExt, runtime::controller::Action};
+use kube::{
+    Api, ResourceExt,
+    runtime::{Controller, controller, controller::Action, watcher},
+};
 use parking_lot::Mutex;
-use tracing::{info, warn};
+use tokio_util::sync::CancellationToken;
+use tracing::{debug, info, warn};
 use unifi_api::{ApiKey, Client, ConsoleAddress};
 
 use crate::{
@@ -23,9 +28,14 @@ use crate::{
 /// after [`Providers::TTL`] so a changed site list is noticed.
 #[derive(Default)]
 pub struct Providers {
-    /// Never held across an await, hence a plain mutex.
-    cache: Mutex<HashMap<(String, String), Cached>>,
+    /// One slot per ProviderConfig. The outer mutex is never held across an await; the slot's
+    /// async mutex is, so concurrent reconciles wait for one client to be built rather than
+    /// each building their own.
+    cache: Mutex<HashMap<(String, String), Slot>>,
 }
+
+/// A ProviderConfig's cache entry, locked while a client is being built for it.
+type Slot = Arc<tokio::sync::Mutex<Option<Cached>>>;
 
 struct Cached {
     version: (String, String),
@@ -64,7 +74,9 @@ impl Providers {
             secret.resource_version().unwrap_or_default(),
         );
         let key = (namespace.to_string(), name.to_string());
-        if let Some(c) = self.cache.lock().get(&key)
+        let slot = self.cache.lock().entry(key).or_default().clone();
+        let mut cached = slot.lock().await;
+        if let Some(c) = cached.as_ref()
             && c.version == version
             && c.since.elapsed() < Self::TTL
         {
@@ -102,14 +114,11 @@ impl Providers {
             site: site.id,
             site_name: site.name,
         };
-        self.cache.lock().insert(
-            key,
-            Cached {
-                version,
-                context: context.clone(),
-                since: Instant::now(),
-            },
-        );
+        *cached = Some(Cached {
+            version,
+            context: context.clone(),
+            since: Instant::now(),
+        });
         Ok(context)
     }
 
@@ -118,6 +127,35 @@ impl Providers {
             .lock()
             .remove(&(namespace.to_string(), name.to_string()));
     }
+}
+
+/// Run the ProviderConfig controller until `shutdown` is cancelled or its watch stream ends.
+pub async fn run_provider_controller(ctx: Arc<Context>, shutdown: CancellationToken) {
+    info!(kind = "ProviderConfig", "watching");
+    Controller::new(
+        Api::<ProviderConfig>::all(ctx.kube.clone()),
+        watcher::Config::default(),
+    )
+    .graceful_shutdown_on(shutdown.cancelled_owned())
+    .run(
+        reconcile_provider_config,
+        |_, e, _| {
+            warn!(error = %e, "provider config reconcile failed");
+            Action::requeue(Duration::from_secs(30))
+        },
+        ctx,
+    )
+    .for_each(|outcome| async move {
+        match outcome {
+            Ok((obj, action)) => debug!(object = %obj, ?action, "reconciled"),
+            // Already logged by the error policy with the retry delay.
+            Err(e @ controller::Error::ReconcilerFailed(..)) => {
+                debug!(error = %e, "reconcile failed")
+            }
+            Err(e) => warn!(error = %e, "controller error"),
+        }
+    })
+    .await;
 }
 
 /// Keeps `ProviderConfig.status` current: application version, site, reachability.
