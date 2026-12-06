@@ -21,8 +21,11 @@
 //!    create/update schema tree is added under a `Spec` prefix. In the copy, every field that
 //!    holds the id of another writable object (`networkIds`, `zoneId`, `trafficMatchingListId`,
 //!    `orderedFirewallPolicyIds`, …) becomes optional and gains a sibling `…Ref`/`…Refs` field
-//!    naming a Kubernetes resource instead. These `Spec*` types are what the operator's custom
-//!    resources carry; the operator resolves the references and converts to the API type.
+//!    naming a Kubernetes resource instead, and every string field that holds a secret (WiFi
+//!    passphrases, pre-shared keys, RADIUS and other shared secrets) becomes optional and gains
+//!    a sibling `…SecretRef` field naming a key in a Kubernetes Secret. These `Spec*` types are
+//!    what the operator's custom resources carry; the operator resolves the references, reads
+//!    the Secrets and converts to the API type.
 
 use std::{collections::BTreeMap, env, fs, path::Path};
 
@@ -155,6 +158,18 @@ const REFERENCEABLE: &[&str] = &[
 
 const SPEC_PREFIX: &str = "Spec ";
 const REFERENCE_SCHEMA: &str = "Resource reference";
+const SECRET_REFERENCE_SCHEMA: &str = "Secret key reference";
+
+/// Whether a property name denotes a secret. Mirrors `redact::is_secret_key` in the crate, which
+/// a build script cannot call; the two must agree so every redacted field has a `…SecretRef`.
+fn is_secret_key(key: &str) -> bool {
+    let k = key.to_ascii_lowercase();
+    k.contains("passphrase")
+        || k.contains("password")
+        || k.contains("secret")
+        || k.contains("presharedkey")
+        || k == "psk"
+}
 
 fn add_spec_schemas(schemas: &mut Map<String, Value>) {
     schemas.insert(
@@ -164,6 +179,19 @@ fn add_spec_schemas(schemas: &mut Map<String, Value>) {
             "description": "Reference to a resource of the matching kind in the same namespace.",
             "required": ["name"],
             "properties": { "name": { "type": "string", "description": "metadata.name of the referenced resource." } }
+        }),
+    );
+
+    schemas.insert(
+        SECRET_REFERENCE_SCHEMA.to_string(),
+        json!({
+            "type": "object",
+            "description": "A key in a Secret in the same namespace.",
+            "required": ["name", "key"],
+            "properties": {
+                "name": { "type": "string", "description": "metadata.name of the Secret." },
+                "key": { "type": "string", "description": "Key in the Secret's data." }
+            }
         }),
     );
 
@@ -187,6 +215,7 @@ fn add_spec_schemas(schemas: &mut Map<String, Value>) {
     for name in &reachable {
         let mut copy = schemas[name].clone();
         referencify(&mut copy, &originals, name);
+        secretify(&mut copy);
         prefix_refs(&mut copy, &reachable);
         schemas.insert(format!("{SPEC_PREFIX}{name}"), copy);
     }
@@ -293,6 +322,40 @@ fn referencify(node: &mut Value, schemas: &Map<String, Value>, parent: &str) {
     }
     map.values_mut()
         .for_each(|v| referencify(v, schemas, parent));
+}
+
+/// `passphrase: string` -> optional `passphrase` + `passphraseSecretRef`.
+fn secretify(node: &mut Value) {
+    let Value::Object(map) = node else {
+        if let Value::Array(values) = node {
+            values.iter_mut().for_each(secretify);
+        }
+        return;
+    };
+    if let Some(Value::Object(props)) = map.get("properties").cloned().as_ref() {
+        let secret_keys: Vec<&String> = props
+            .iter()
+            .filter(|(key, prop)| {
+                is_secret_key(key) && prop.get("type").and_then(Value::as_str) == Some("string")
+            })
+            .map(|(key, _)| key)
+            .collect();
+        if let Some(Value::Object(props)) = map.get_mut("properties") {
+            for key in &secret_keys {
+                props.insert(
+                    format!("{key}SecretRef"),
+                    json!({
+                        "$ref": format!("#/components/schemas/{SECRET_REFERENCE_SCHEMA}"),
+                        "description": format!("Secret key whose value is used as {key}.")
+                    }),
+                );
+            }
+        }
+        if let Some(Value::Array(required)) = map.get_mut("required") {
+            required.retain(|r| !secret_keys.iter().any(|k| r == *k));
+        }
+    }
+    map.values_mut().for_each(secretify);
 }
 
 /// `(base, is_plural)` when `key` names a uuid id field, directly or through a named array

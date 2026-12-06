@@ -1,6 +1,7 @@
 //! Strip secrets from exported objects.
 
 use serde_json::Value;
+use zeroize::Zeroizing;
 
 /// Replacement written in place of a secret.
 pub const REDACTED: &str = "<redacted>";
@@ -16,14 +17,17 @@ pub fn is_secret_key(key: &str) -> bool {
         || k == "psk"
 }
 
-/// Replace every string under a secret key with [`REDACTED`]. Returns how many were replaced.
+/// Replace every string under a secret key with [`REDACTED`], zeroizing the memory it occupied.
+/// Returns how many were replaced.
 pub fn redact(value: &mut Value) -> usize {
     match value {
         Value::Object(map) => {
             let mut n = 0;
             for (key, v) in map.iter_mut() {
                 if is_secret_key(key) && v.is_string() {
-                    *v = Value::String(REDACTED.into());
+                    if let Value::String(s) = std::mem::replace(v, Value::String(REDACTED.into())) {
+                        drop(Zeroizing::new(s));
+                    }
                     n += 1;
                 } else {
                     n += redact(v);

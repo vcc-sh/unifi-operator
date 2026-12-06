@@ -3303,6 +3303,7 @@ dependencies = [
  "unifi-api",
  "uuid",
  "wiremock",
+ "zeroize",
 ]
 
 [[package]]

@@ -136,8 +136,11 @@ import` turns an export into custom resources with `external-name` set and
 to `["Observe", "Update"]` per object lets the controller take over gradually, with the diff
 visible in `status` before it is applied.
 
-Secrets (WiFi passphrases, RADIUS secrets) are never written to `status.atProvider`. In
-`forProvider` they are still the API's plain fields; `secretKeyRef`s are planned.
+Secrets (WiFi passphrases, pre-shared keys) are never written to `status.atProvider`. In
+`forProvider` every secret-valued API field has a `…SecretRef {name, key}` sibling naming a
+Secret in the resource's namespace; the operator reads it at reconcile time, holds the desired
+state in a guard that redacts on `Debug` and zeroizes on drop, and never stores the value. The
+plain field is still accepted for anything that does not need to be secret.
 
 ## Compatibility
 

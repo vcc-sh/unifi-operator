@@ -84,9 +84,10 @@ API key. Field names and enum values in `forProvider` are validated by the CRD s
 fields go together (for example a `GATEWAY` network's `ipv4Configuration`) is validated by the
 operator, which reports a schema mismatch in the `Synced` condition.
 
-WiFi passphrases and RADIUS secrets in `forProvider` are plain fields of the API body today, so
-such resources should be created from a Secret by your deployment tooling (sealed-secrets,
-external-secrets, SOPS) rather than committed in clear. A `secretKeyRef` form is planned.
+WiFi passphrases and pre-shared keys are read from Secrets: every secret-valued field of the API
+body has a `…SecretRef` sibling in `forProvider`, for example
+`securityConfiguration.passphraseSecretRef: {name: wifi, key: home}`, resolved at reconcile time
+in the resource's namespace and never written to the resource or its status.
 
 ## Using the client
 

@@ -119,7 +119,7 @@ fn collect(value: &Value, pointer: String, out: &mut Vec<Pending>) -> Result<(),
     match value {
         Value::Object(map) => {
             for (key, v) in map {
-                let child = format!("{pointer}/{}", key.replace('~', "~0").replace('/', "~1"));
+                let child = child_pointer(&pointer, key);
                 if (key.ends_with("Refs") || key.ends_with("Ref"))
                     && let Some(kind) = kind_for(key)
                 {
@@ -148,6 +148,11 @@ fn collect(value: &Value, pointer: String, out: &mut Vec<Pending>) -> Result<(),
         _ => {}
     }
     Ok(())
+}
+
+/// JSON pointer of `key` under `pointer`.
+pub(crate) fn child_pointer(pointer: &str, key: &str) -> String {
+    format!("{pointer}/{}", key.replace('~', "~0").replace('/', "~1"))
 }
 
 fn ref_names(v: &Value, plural: bool) -> Option<Vec<String>> {

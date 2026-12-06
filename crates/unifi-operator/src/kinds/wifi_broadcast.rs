@@ -1,11 +1,13 @@
-//! `WifiBroadcast`: A WiFi network (SSID) and its security configuration. Passphrases in forProvider are stored in the resource as given; status redacts them.
+//! `WifiBroadcast`: A WiFi network (SSID) and its security configuration. Passphrases come from
+//! Secrets through `passphraseSecretRef`; status redacts them.
 
 use unifi_api::types;
 
 use crate::{crd::managed::managed_kind, kinds::crud_external};
 
 managed_kind! {
-    /// A WiFi network (SSID) and its security configuration. Passphrases in forProvider are stored in the resource as given; status redacts them.
+    /// A WiFi network (SSID) and its security configuration. Passphrases come from Secrets through
+    /// `passphraseSecretRef`; status redacts them.
     kind: WifiBroadcast = "WifiBroadcast",
     plural: "wifibroadcasts",
     shortname: "uwifi",

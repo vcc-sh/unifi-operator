@@ -8,12 +8,14 @@
 //! - [`reconcile`]: the generic reconciler, parameterised by [`reconcile::External`].
 //! - [`kinds`]: one [`reconcile::External`] implementation per API object.
 //! - [`provider`]: turns a `ProviderConfig` and its Secret into an API client.
+//! - [`secrets`]: fills `…SecretRef` fields from Secrets without storing the values.
 
 pub mod crd;
 pub mod kinds;
 pub mod provider;
 pub mod reconcile;
 pub mod refs;
+pub mod secrets;
 
 /// API group of every custom resource.
 pub const GROUP: &str = "unifi.homelab.dev";
