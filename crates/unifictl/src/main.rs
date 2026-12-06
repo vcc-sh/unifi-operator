@@ -1,10 +1,10 @@
 //! `unifictl`: inspect a UniFi Network console and export its configuration as files.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, str::FromStr};
 
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
-use unifi_api::Client;
+use unifi_api::{ApiKey, Client, ConsoleAddress};
 
 mod export;
 
@@ -19,24 +19,46 @@ struct Cli {
 
 #[derive(Args)]
 struct Connection {
-    /// Console address, for example `https://192.0.2.1`.
-    #[arg(long, env = "UNIFI_CONSOLE", global = true)]
-    console: Option<String>,
+    /// Console address, for example `https://192.0.2.1` or `console.example.net:8443`.
+    #[arg(long, env = "UNIFI_CONSOLE", value_parser = ConsoleAddress::from_str)]
+    console: ConsoleAddress,
+    #[command(flatten)]
+    api_key: ApiKeySource,
+    /// Accept the console's certificate without verification (factory self-signed certificate).
+    #[arg(long, env = "UNIFI_INSECURE")]
+    insecure: bool,
+}
+
+/// Exactly one of the two, enforced by clap.
+#[derive(Args)]
+#[group(required = true, multiple = false)]
+struct ApiKeySource {
     /// API key (Settings > Control Plane > Integrations). Prefer the file or the environment
     /// variable over the command line, which other users of the machine can read.
-    #[arg(long, env = "UNIFI_API_KEY", hide_env_values = true, global = true)]
-    api_key: Option<String>,
-    /// Read the API key from this file instead.
     #[arg(
         long,
-        env = "UNIFI_API_KEY_FILE",
-        global = true,
-        conflicts_with = "api_key"
+        env = "UNIFI_API_KEY",
+        hide_env_values = true,
+        value_parser = ApiKey::from_str
     )]
+    api_key: Option<ApiKey>,
+    /// Read the API key from this file instead.
+    #[arg(long, env = "UNIFI_API_KEY_FILE")]
     api_key_file: Option<PathBuf>,
-    /// Accept the console's certificate without verification (factory self-signed certificate).
-    #[arg(long, env = "UNIFI_INSECURE", global = true)]
-    insecure: bool,
+}
+
+impl ApiKeySource {
+    fn load(&self) -> Result<ApiKey> {
+        if let Some(key) = &self.api_key {
+            return Ok(key.clone());
+        }
+        let path = self.api_key_file.as_ref().context(
+            "API key missing: set UNIFI_API_KEY, UNIFI_API_KEY_FILE or pass --api-key-file",
+        )?;
+        let contents = std::fs::read_to_string(path)
+            .with_context(|| format!("read API key from {}", path.display()))?;
+        ApiKey::try_new(contents).with_context(|| format!("API key in {}", path.display()))
+    }
 }
 
 #[derive(Subcommand)]
@@ -51,19 +73,7 @@ enum Command {
 
 impl Connection {
     fn client(&self) -> Result<Client> {
-        let console = self
-            .console
-            .as_deref()
-            .context("console address missing: pass --console or set UNIFI_CONSOLE")?;
-        let api_key = match (&self.api_key, &self.api_key_file) {
-            (Some(key), _) => key.clone(),
-            (None, Some(path)) => std::fs::read_to_string(path)
-                .with_context(|| format!("read API key from {}", path.display()))?,
-            (None, None) => anyhow::bail!(
-                "API key missing: set UNIFI_API_KEY, UNIFI_API_KEY_FILE or pass --api-key-file"
-            ),
-        };
-        Ok(Client::builder(console, api_key)
+        Ok(Client::builder(self.console.clone(), self.api_key.load()?)
             .accept_invalid_certs(self.insecure)
             .user_agent(concat!("unifictl/", env!("CARGO_PKG_VERSION")))
             .build()?)

@@ -7,7 +7,7 @@ use clap::{Parser, Subcommand};
 use kube::runtime::{Controller, controller::Action, watcher};
 use tracing::warn;
 use unifi_operator::{
-    crd::{ProviderConfig, parse_duration},
+    crd::ProviderConfig,
     kinds::{
         self, AclRule, AclRuleOrdering, DnsPolicy, FirewallPolicy, FirewallPolicyOrdering,
         FirewallZone, Network, TrafficMatchingList, WifiBroadcast,
@@ -27,9 +27,14 @@ struct Cli {
 enum Command {
     /// Watch the custom resources and reconcile them against the console.
     Run {
-        /// How often an in-sync resource is re-checked for drift (Go duration).
-        #[arg(long, env = "UNIFI_OPERATOR_POLL_INTERVAL", default_value = "5m")]
-        poll_interval: String,
+        /// How often an in-sync resource is re-checked for drift, for example `5m` or `1h 30m`.
+        #[arg(
+            long,
+            env = "UNIFI_OPERATOR_POLL_INTERVAL",
+            default_value = "5m",
+            value_parser = humantime::parse_duration
+        )]
+        poll_interval: Duration,
     },
     /// Print the CustomResourceDefinitions as a multi-document YAML stream.
     Crds,
@@ -53,12 +58,10 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Command::Run { poll_interval } => {
-            let poll = parse_duration(&poll_interval)
-                .with_context(|| format!("invalid poll interval {poll_interval:?}"))?;
             let kube = kube::Client::try_default()
                 .await
                 .context("connect to the Kubernetes API")?;
-            let ctx = Arc::new(Context::new(kube.clone(), poll));
+            let ctx = Arc::new(Context::new(kube.clone(), poll_interval));
             let providers = {
                 let ctx = ctx.clone();
                 async move {

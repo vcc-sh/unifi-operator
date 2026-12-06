@@ -10,7 +10,7 @@ use k8s_openapi::api::core::v1::Secret;
 use kube::{Api, ResourceExt, runtime::controller::Action};
 use parking_lot::Mutex;
 use tracing::{info, warn};
-use unifi_api::Client;
+use unifi_api::{ApiKey, Client, ConsoleAddress};
 
 use crate::{
     crd::{
@@ -75,15 +75,23 @@ impl Providers {
             .data
             .as_ref()
             .and_then(|d| d.get(&secret_ref.key))
-            .map(|b| String::from_utf8_lossy(&b.0).trim().to_string())
-            .filter(|k| !k.is_empty())
             .ok_or_else(|| {
                 Error::Provider(format!(
                     "Secret {namespace}/{} has no key {:?}",
                     secret_ref.name, secret_ref.key
                 ))
+            })
+            .and_then(|b| {
+                ApiKey::try_new(String::from_utf8_lossy(&b.0)).map_err(|e| {
+                    Error::Provider(format!(
+                        "Secret {namespace}/{} key {:?}: {e}",
+                        secret_ref.name, secret_ref.key
+                    ))
+                })
             })?;
-        let client = Client::builder(&config.spec.console, api_key)
+        let console = ConsoleAddress::parse(&config.spec.console)
+            .map_err(|e| Error::Provider(format!("ProviderConfig {namespace}/{name}: {e}")))?;
+        let client = Client::builder(console, api_key)
             .accept_invalid_certs(config.spec.insecure_skip_verify)
             .user_agent(concat!("unifi-operator/", env!("CARGO_PKG_VERSION")))
             .build()?;

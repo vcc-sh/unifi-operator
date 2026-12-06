@@ -55,7 +55,10 @@ spec:
                 - name
                 type: object
               console:
-                description: Console address, for example `https://192.0.2.1`. The Integration API path is appended.
+                description: |-
+                  Console address, for example `https://192.0.2.1` or `console.example.net:8443`. `https://`
+                  is assumed and the Integration API path is appended when missing.
+                minLength: 1
                 type: string
               insecureSkipVerify:
                 default: false

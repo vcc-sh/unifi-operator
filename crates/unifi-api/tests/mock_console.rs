@@ -1,7 +1,7 @@
 //! The generated client against a fake console: authentication header, pagination, error body.
 
 use serde_json::json;
-use unifi_api::{ApiResponse, Client, Error, MAX_PAGE_SIZE, collect_all};
+use unifi_api::{ApiKey, ApiResponse, Client, ConsoleAddress, Error, MAX_PAGE_SIZE, collect_all};
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
     matchers::{header, method, path, query_param},
@@ -10,7 +10,12 @@ use wiremock::{
 const SITE: &str = "7a1f8a2e-5a5f-4a53-9e1a-0c5d2a1b3c4d";
 
 async fn client(server: &MockServer) -> Client {
-    Client::builder(server.uri(), "test-key").build().unwrap()
+    Client::builder(
+        ConsoleAddress::parse(&server.uri()).unwrap(),
+        ApiKey::try_new("test-key").unwrap(),
+    )
+    .build()
+    .unwrap()
 }
 
 fn page(offset: i64, total: i64, data: Vec<serde_json::Value>) -> serde_json::Value {
