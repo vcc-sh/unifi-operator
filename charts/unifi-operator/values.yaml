@@ -1,6 +1,6 @@
 image:
   repository: gitlab-registry.stephensampson.dev/homelab/unifi-operator
-  tag: ""          # defaults to the chart's appVersion
+  tag: ""          # defaults to v<appVersion>, the release tag; master builds are <short sha>
   pullPolicy: IfNotPresent
 
 # Install the CustomResourceDefinitions as templates so upgrades update them. Set to false if
