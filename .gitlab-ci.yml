@@ -81,7 +81,7 @@ docs::reference:
   stage: build
   needs: [ ]
   image:
-    name: ghcr.io/fybrik/crdoc:v0.6.4
+    name: ghcr.io/fybrik/crdoc:0.6.2@sha256:355ef777a45021ee864e613b2234b4f2c6193762e3e0de94a26b66d06cec81c3
     entrypoint: [""]
   script:
     - sed -e '/^{{/d' charts/unifi-operator/templates/crds.yaml > /tmp/crds.yaml
