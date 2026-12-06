@@ -21,6 +21,8 @@ pub use client::{
 pub use error::{ApiResponse, Error, Result};
 pub use generated::{builder, types};
 pub use page::{MAX_PAGE_SIZE, Page, PageParts, collect_all};
+/// The HTTP status type in [`Error`], so callers need no reqwest dependency of their own.
+pub use reqwest::StatusCode;
 
 /// Version of the OpenAPI document this crate was generated from.
 pub const SPEC_VERSION: &str = "11.1.61";
