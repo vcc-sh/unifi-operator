@@ -64,6 +64,10 @@ kubectl apply -f examples/firewallzone.yaml
 kubectl get unifi -n unifi-system                  # every managed kind, with Ready/Synced/UpToDate
 ```
 
+The operator logs one JSON object per line on stdout (`logging.format: text` for a terminal),
+filtered by `RUST_LOG` (`logging.filter`, default `info,kube=warn`); every line of a reconcile
+carries the kind, resource name and namespace in its span. Ship the pod log with the cluster's collector.
+
 Every managed kind (`Network`, `WifiBroadcast`, `FirewallZone`, `FirewallPolicy`,
 `FirewallPolicyOrdering`, `DnsPolicy`, `AclRule`, `AclRuleOrdering`, `TrafficMatchingList`)
 has the same shape:
