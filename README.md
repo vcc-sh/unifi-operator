@@ -48,7 +48,9 @@ unifictl import ./export --namespace unifi --out ./manifests   # Observe-only re
 policy ordering, DNS policy, ACL rule, traffic matching list, RADIUS profile, VPN server and
 tunnel, WAN and device tag. Passphrases and shared secrets are redacted unless
 `--include-secrets` is given. Re-running into the same directory overwrites and prunes, so the
-directory can live in a (private) git repository and show configuration drift as diffs.
+directory can live in a (private) git repository and show configuration drift as diffs. Files
+are named after the object; firewall policies sharing a name are told apart by their zone pair
+(`block-internet-out--internal-external`), anything else by id.
 
 The export contains your network's addressing, VLANs and firewall rules. Keep it private.
 
