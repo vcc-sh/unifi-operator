@@ -21,6 +21,7 @@ use kube::{
 };
 use serde_json::json;
 use unifi_operator::{
+    annotations,
     crd::{ConditionType, ManagementPolicy, Reason},
     kinds::{self, FirewallZone, Network},
     reconcile::{Context, reconcile},
@@ -34,6 +35,7 @@ const SITE: &str = "7a1f8a2e-5a5f-4a53-9e1a-0c5d2a1b3c4d";
 const ZONE: &str = "11111111-2222-3333-4444-555555555555";
 const NET_A: &str = "aaaaaaaa-0000-0000-0000-000000000001";
 const NET_B: &str = "aaaaaaaa-0000-0000-0000-000000000002";
+const NEW_ZONE: &str = "99999999-2222-3333-4444-555555555555";
 
 async fn cluster() -> Option<Client> {
     let path = std::env::var("UNIFI_OPERATOR_E2E_KUBECONFIG").ok()?;
@@ -264,10 +266,13 @@ async fn observe_then_update_a_firewall_zone() {
             .and_then(|s| s.conditions.iter().find(|c| c.type_ == type_).cloned())
             .unwrap_or_else(|| panic!("{type_:?} condition on {}", zone.name_any()))
     };
-    let obj = zones.get("waiting").await.unwrap();
-    reconcile::<FirewallZone>(Arc::new(obj), ctx.clone())
-        .await
-        .expect("waiting is not an error");
+    // Finalizer pass, then the reconcile that waits.
+    for _ in 0..2 {
+        let obj = zones.get("waiting").await.unwrap();
+        reconcile::<FirewallZone>(Arc::new(obj), ctx.clone())
+            .await
+            .expect("waiting is not an error");
+    }
     let ready = condition(&zones.get("waiting").await.unwrap(), ConditionType::Ready);
     assert_eq!(ready.reason, Reason::ReferenceNotReady, "{ready:?}");
     assert!(ready.message.contains("Network \"lan\""), "{ready:?}");
@@ -278,8 +283,10 @@ async fn observe_then_update_a_firewall_zone() {
             &PostParams::default(),
             &serde_json::from_value(json!({
                 "apiVersion": "unifi.homelab.dev/v1alpha1", "kind": "Network",
-                "metadata": {"name": "lan", "annotations": {"crossplane.io/external-name": NET_A}},
-                "spec": {"managementPolicies": ["Observe"], "forProvider": {"name": "LAN"}}
+                "metadata": {"name": "lan", "annotations": {"unifi.homelab.dev/external-name": NET_A}},
+                "spec": {"managementPolicies": ["Observe"], "forProvider": {
+                    "name": "LAN", "enabled": true, "management": "GATEWAY", "vlanId": 10
+                }}
             }))
             .unwrap(),
         )
@@ -299,6 +306,94 @@ async fn observe_then_update_a_firewall_zone() {
     reconcile::<FirewallZone>(Arc::new(obj), ctx.clone())
         .await
         .expect("cleanup waiting");
+
+    // Create: the console rejects the first POST, which is recorded and retried; the second
+    // succeeds and records the id. Then a pending stamp newer than the success, with the external
+    // name gone, is a create whose outcome was lost: the zone stops with CreateIncomplete and no
+    // further POST is made.
+    let p = |s: &str| format!("/proxy/network/integration/v1{s}");
+    let zones_path = p(&format!("/sites/{SITE}/firewall/zones"));
+    Mock::given(method("POST"))
+        .and(path(zones_path.clone()))
+        .respond_with(ResponseTemplate::new(500).set_body_json(json!({"statusCode": 500})))
+        .up_to_n_times(1)
+        .named("create rejected once")
+        .mount(&console)
+        .await;
+    let mut guests = zone_json(&[]);
+    guests["id"] = json!(NEW_ZONE);
+    guests["name"] = json!("Guests");
+    Mock::given(method("POST"))
+        .and(path(zones_path))
+        .respond_with(ResponseTemplate::new(201).set_body_json(guests))
+        .expect(1)
+        .named("create zone")
+        .mount(&console)
+        .await;
+    zones
+        .create(
+            &PostParams::default(),
+            &serde_json::from_value(json!({
+                "apiVersion": "unifi.homelab.dev/v1alpha1", "kind": "FirewallZone",
+                "metadata": {"name": "guests"},
+                "spec": {
+                    "managementPolicies": ["Observe", "Create"],
+                    "forProvider": {"name": "Guests", "networkIds": []}
+                }
+            }))
+            .unwrap(),
+        )
+        .await
+        .expect("create guests FirewallZone");
+    let pass = |expect_ok: bool| {
+        let zones = zones.clone();
+        let ctx = ctx.clone();
+        async move {
+            let obj = zones.get("guests").await.unwrap();
+            let result = reconcile::<FirewallZone>(Arc::new(obj), ctx).await;
+            assert_eq!(result.is_ok(), expect_ok, "{result:?}");
+            zones.get("guests").await.unwrap()
+        }
+    };
+    pass(true).await; // finalizer
+    let rejected = pass(false).await;
+    let stamp = |zone: &FirewallZone, key: &str| zone.annotations().get(key).cloned();
+    assert!(stamp(&rejected, annotations::EXTERNAL_CREATE_PENDING).is_some());
+    assert!(stamp(&rejected, annotations::EXTERNAL_CREATE_FAILED).is_some());
+    assert!(stamp(&rejected, annotations::EXTERNAL_NAME).is_none());
+    let created = pass(true).await;
+    assert_eq!(
+        stamp(&created, annotations::EXTERNAL_NAME).as_deref(),
+        Some(NEW_ZONE)
+    );
+    assert!(
+        stamp(&created, annotations::EXTERNAL_CREATE_SUCCEEDED)
+            > stamp(&created, annotations::EXTERNAL_CREATE_PENDING)
+    );
+    assert!(condition(&created, ConditionType::Ready).is_true());
+    zones
+        .patch(
+            "guests",
+            &PatchParams::default(),
+            &Patch::Merge(json!({"metadata": {"annotations": {
+                annotations::EXTERNAL_NAME: null,
+                annotations::EXTERNAL_CREATE_PENDING: chrono::Utc::now().to_rfc3339(),
+            }}})),
+        )
+        .await
+        .unwrap();
+    let stuck = pass(true).await;
+    let ready = condition(&stuck, ConditionType::Ready);
+    assert_eq!(ready.reason, Reason::CreateIncomplete, "{ready:?}");
+    assert!(ready.message.contains("external-name"), "{ready:?}");
+    zones
+        .delete("guests", &DeleteParams::default())
+        .await
+        .unwrap();
+    let obj = zones.get("guests").await.unwrap();
+    reconcile::<FirewallZone>(Arc::new(obj), ctx.clone())
+        .await
+        .expect("cleanup guests");
 
     // Deleting with the default Orphan policy removes the finalizer without a console DELETE.
     zones.delete("iot", &DeleteParams::default()).await.unwrap();

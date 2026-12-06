@@ -79,6 +79,8 @@ has the same shape:
 - `status.atProvider` is the console's current object (secrets redacted); `status.externalName`
   its id. An existing object is adopted by setting the `unifi.homelab.dev/external-name` annotation,
   or automatically when a create is attempted and an object with the same name already exists.
+  A create whose result was lost leaves `Ready=False/CreateIncomplete` with instructions rather
+  than a second object.
 
 The operator talks to the console through a `ProviderConfig` that names a Secret holding the
 API key. Field names and enum values in `forProvider` are validated by the CRD schema; which

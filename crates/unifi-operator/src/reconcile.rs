@@ -5,8 +5,15 @@
 //! (resolving references), find the console object by external name, then create, update,
 //! or only report, as `spec.managementPolicies` allows. The outcome lands in `status`.
 
-use std::{collections::HashMap, fmt::Debug, future::Future, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fmt::Debug,
+    future::Future,
+    sync::Arc,
+    time::Duration,
+};
 
+use chrono::{DateTime, SecondsFormat, Utc};
 use expunge::{Expunge, Expunged};
 use futures::StreamExt;
 use kube::{
@@ -245,6 +252,31 @@ async fn apply<K: External>(api: &Api<K>, obj: &K, ctx: &Context) -> Result<Acti
     let namespace = obj.namespace().unwrap_or_default();
     let name = obj.name_any();
     let policies = obj.management_policies();
+
+    // A create whose result was never recorded: the console may hold the object under an id
+    // this resource does not know. Creating again would duplicate it and adopting by name could
+    // pick the wrong one, so nothing happens until a human resolves it. An external name set by
+    // hand is that resolution.
+    if obj.annotations().get(annotations::EXTERNAL_NAME).is_none()
+        && let Some(since) = create_incomplete(obj.annotations())
+    {
+        let message = format!(
+            "a create started at {} never recorded its result; set the {} annotation to the \
+             console id of the object (look it up by name), or delete and recreate this resource",
+            since.to_rfc3339_opts(SecondsFormat::Secs, true),
+            annotations::EXTERNAL_NAME,
+        );
+        warn!(kind = K::kind(&()).as_ref(), name, "create incomplete");
+        let incomplete = Condition::new(
+            ConditionType::Ready,
+            false,
+            Reason::CreateIncomplete,
+            message,
+        );
+        write_managed_status(api, obj, None, obj.external_name(), vec![incomplete]).await?;
+        return Ok(Action::requeue(poll_interval(obj, ctx)));
+    }
+
     let cx = ctx
         .providers
         .context(&ctx.kube, &namespace, &obj.provider_config_ref().name)
@@ -306,12 +338,35 @@ async fn apply<K: External>(api: &Api<K>, obj: &K, ctx: &Context) -> Result<Acti
         K::SUPPORTS_CREATE,
     )? {
         Step::Create => {
-            let created = K::create(&cx, desired.to_value()).await?;
+            // Bracketed by timestamps so a create whose outcome is lost (the process dies
+            // between the POST and recording the id) is detected on the next reconcile
+            // instead of being repeated.
+            annotate(api, &name, [(annotations::EXTERNAL_CREATE_PENDING, now())]).await?;
+            let created = match K::create(&cx, desired.to_value()).await {
+                Ok(created) => created,
+                Err(e) => {
+                    if let Err(record) =
+                        annotate(api, &name, [(annotations::EXTERNAL_CREATE_FAILED, now())]).await
+                    {
+                        warn!(kind = K::kind(&()).as_ref(), name, error = %record, "failed create not recorded");
+                    }
+                    return Err(e);
+                }
+            };
+            // No id in the response leaves `pending` newest, which is the honest state.
             let id = K::external_name_of(&created).ok_or_else(|| {
                 Error::Invalid("console returned a created object without an id".into())
             })?;
             info!(kind = K::kind(&()).as_ref(), name, external = %id, "created");
-            set_external_name(api, &name, &id).await?;
+            annotate(
+                api,
+                &name,
+                [
+                    (annotations::EXTERNAL_NAME, id.clone()),
+                    (annotations::EXTERNAL_CREATE_SUCCEEDED, now()),
+                ],
+            )
+            .await?;
             external = Some(id);
             conditions.push(ready());
             conditions.push(in_sync());
@@ -512,15 +567,39 @@ fn summarize(paths: &[String]) -> String {
     }
 }
 
-async fn set_external_name<K: ManagedResource>(
+/// When a create started and neither succeeded nor failed was recorded afterwards.
+pub(crate) fn create_incomplete(annotations: &BTreeMap<String, String>) -> Option<DateTime<Utc>> {
+    let at = |key: &str| {
+        annotations
+            .get(key)
+            .and_then(|v| DateTime::parse_from_rfc3339(v).ok())
+            .map(|t| t.with_timezone(&Utc))
+    };
+    let pending = at(annotations::EXTERNAL_CREATE_PENDING)?;
+    let settled = [
+        at(annotations::EXTERNAL_CREATE_SUCCEEDED),
+        at(annotations::EXTERNAL_CREATE_FAILED),
+    ]
+    .into_iter()
+    .flatten()
+    .max();
+    settled.is_none_or(|t| pending > t).then_some(pending)
+}
+
+fn now() -> String {
+    Utc::now().to_rfc3339_opts(SecondsFormat::Nanos, true)
+}
+
+async fn annotate<K: ManagedResource>(
     api: &Api<K>,
     name: &str,
-    id: &str,
+    annotations: impl IntoIterator<Item = (&'static str, String)>,
 ) -> Result<(), Error> {
+    let annotations: BTreeMap<&str, String> = annotations.into_iter().collect();
     api.patch(
         name,
         &PatchParams::default(),
-        &Patch::Merge(json!({ "metadata": { "annotations": { annotations::EXTERNAL_NAME: id } } })),
+        &Patch::Merge(json!({ "metadata": { "annotations": annotations } })),
     )
     .await?;
     Ok(())
@@ -907,5 +986,47 @@ mod tests {
         );
         assert!(dependents(&store, RefKind::Network, Some("a"), "guest").is_empty());
         assert!(dependents(&store, RefKind::FirewallZone, Some("a"), "lan").is_empty());
+    }
+
+    fn stamps(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn create_is_incomplete_only_while_pending_is_newest() {
+        use annotations::{
+            EXTERNAL_CREATE_FAILED as FAILED, EXTERNAL_CREATE_PENDING as PENDING,
+            EXTERNAL_CREATE_SUCCEEDED as SUCCEEDED,
+        };
+        assert!(create_incomplete(&stamps(&[])).is_none());
+        assert!(create_incomplete(&stamps(&[(PENDING, "2026-01-01T00:00:00Z")])).is_some());
+        assert!(
+            create_incomplete(&stamps(&[
+                (PENDING, "2026-01-01T00:00:00Z"),
+                (SUCCEEDED, "2026-01-01T00:00:01Z"),
+            ]))
+            .is_none()
+        );
+        assert!(
+            create_incomplete(&stamps(&[
+                (PENDING, "2026-01-01T00:00:00Z"),
+                (FAILED, "2026-01-01T00:00:00.5Z"),
+            ]))
+            .is_none()
+        );
+        // A retry after a failure, whose own outcome was lost.
+        assert!(
+            create_incomplete(&stamps(&[
+                (PENDING, "2026-01-01T00:00:02Z"),
+                (SUCCEEDED, "2025-12-31T00:00:00Z"),
+                (FAILED, "2026-01-01T00:00:01Z"),
+            ]))
+            .is_some()
+        );
+        // An unreadable pending stamp cannot prove anything started.
+        assert!(create_incomplete(&stamps(&[(PENDING, "yesterday")])).is_none());
     }
 }
