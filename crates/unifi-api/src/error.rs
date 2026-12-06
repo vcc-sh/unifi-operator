@@ -34,6 +34,9 @@ pub enum Error {
     /// A request could not be built (bad parameter value).
     #[error("invalid request: {0}")]
     InvalidRequest(String),
+    /// A list page did not echo the offset it was asked for; walking on would repeat objects.
+    #[error("console ignored the pagination offset: asked for {requested}, answered {echoed}")]
+    Pagination { requested: i64, echoed: i64 },
     /// The request did not complete.
     #[error("transport: {0}")]
     Transport(#[source] reqwest::Error),
@@ -73,6 +76,11 @@ impl fmt::Debug for Error {
                 .field("retry_after", retry_after)
                 .finish(),
             Error::InvalidRequest(s) => f.debug_tuple("InvalidRequest").field(s).finish(),
+            Error::Pagination { requested, echoed } => f
+                .debug_struct("Pagination")
+                .field("requested", requested)
+                .field("echoed", echoed)
+                .finish(),
             Error::Transport(e) => f.debug_tuple("Transport").field(e).finish(),
             Error::Decode(body, source) => f
                 .debug_struct("Decode")

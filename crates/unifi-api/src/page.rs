@@ -11,6 +11,8 @@ pub const MAX_PAGE_SIZE: i32 = 200;
 #[derive(Debug)]
 pub struct PageParts<T> {
     pub items: Vec<T>,
+    /// The offset the console applied, echoed from the request.
+    pub offset: i64,
     pub total: i64,
 }
 
@@ -26,7 +28,11 @@ macro_rules! pages {
             impl Page for types::$page {
                 type Item = types::$item;
                 fn into_parts(self) -> PageParts<Self::Item> {
-                    PageParts { items: self.data, total: self.total_count }
+                    PageParts {
+                        items: self.data,
+                        offset: self.offset,
+                        total: self.total_count,
+                    }
                 }
             }
         )+
@@ -63,6 +69,10 @@ pages! {
 /// Fetch every page. `fetch(offset, limit)` performs one request; pages are requested in
 /// sequence at [`MAX_PAGE_SIZE`] until `totalCount` items have been seen.
 ///
+/// Every page must echo the offset that was asked for: a console that ignored it would hand
+/// back the first page again and again, and the result would hold each object several times.
+/// That is reported as [`Error::Pagination`](crate::Error::Pagination) instead.
+///
 /// ```ignore
 /// let zones = collect_all(|offset, limit| {
 ///     client.raw().get_firewall_zones().site_id(site).offset(offset).limit(limit).send().api()
@@ -78,6 +88,12 @@ where
     let mut offset: i32 = 0;
     loop {
         let page = fetch(offset, MAX_PAGE_SIZE).await?.into_parts();
+        if page.offset != i64::from(offset) {
+            return Err(crate::Error::Pagination {
+                requested: i64::from(offset),
+                echoed: page.offset,
+            });
+        }
         let got = page.items.len();
         items.extend(page.items);
         if got == 0 || i64::from(offset) + got as i64 >= page.total {
@@ -94,13 +110,14 @@ mod tests {
 
     use super::*;
 
-    struct Fake(Vec<u32>, i64);
+    struct Fake(Vec<u32>, i64, i64);
     impl Page for Fake {
         type Item = u32;
         fn into_parts(self) -> PageParts<u32> {
             PageParts {
                 items: self.0,
-                total: self.1,
+                offset: self.1,
+                total: self.2,
             }
         }
     }
@@ -115,7 +132,7 @@ mod tests {
         let all: Vec<u32> = block(collect_all(|offset, limit| {
             calls.lock().unwrap().push((offset, limit));
             let items: Vec<u32> = (offset as u32..(offset as u32 + 3).min(7)).collect();
-            async move { Ok(Fake(items, 7)) }
+            async move { Ok(Fake(items, offset.into(), 7)) }
         }))
         .unwrap();
         assert_eq!(all, (0..7).collect::<Vec<_>>());
@@ -124,7 +141,24 @@ mod tests {
 
     #[test]
     fn stops_on_empty_page_even_if_total_lies() {
-        let all: Vec<u32> = block(collect_all(|_, _| async { Ok(Fake(vec![], 1_000)) })).unwrap();
+        let all: Vec<u32> =
+            block(collect_all(|_, _| async { Ok(Fake(vec![], 0, 1_000)) })).unwrap();
         assert!(all.is_empty());
+    }
+
+    #[test]
+    fn a_console_that_ignores_the_offset_is_an_error_not_duplicates() {
+        let result: Result<Vec<u32>> =
+            block(collect_all(|_, _| async { Ok(Fake(vec![1, 2, 3], 0, 9)) }));
+        assert!(
+            matches!(
+                result,
+                Err(crate::Error::Pagination {
+                    requested: 3,
+                    echoed: 0
+                })
+            ),
+            "{result:?}"
+        );
     }
 }
