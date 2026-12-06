@@ -21,6 +21,7 @@ schemars = ["dep:schemars"]
 [dependencies]
 bytes             = "1"
 chrono            = { version = "0.4", default-features = false, features = ["serde"] }
+expunge           = { version = "0.3", features = ["zeroize"] }
 futures.workspace = true
 progenitor-client = "0.17"
 regress           = "0.12"
@@ -34,6 +35,7 @@ serde_json.workspace = true
 thiserror.workspace  = true
 tracing.workspace    = true
 uuid.workspace       = true
+zeroize              = { version = "1", features = ["derive"] }
 
 [build-dependencies]
 openapiv3    = "2"

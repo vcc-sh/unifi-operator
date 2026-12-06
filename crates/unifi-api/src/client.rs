@@ -1,10 +1,12 @@
 //! Connection setup: base URL, API key header, TLS options.
 
-use std::{fmt, time::Duration};
+use std::time::Duration;
 
+use expunge::Expunge;
 use progenitor_client::ClientInfo;
 use reqwest::header::{ACCEPT, HeaderMap, HeaderName, HeaderValue};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::{
     Result, collect_all,
@@ -20,14 +22,15 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
 const API_KEY_HEADER: HeaderName = HeaderName::from_static("x-api-key");
 
-/// An Integration API key. Surrounding whitespace is trimmed; `Debug` never shows the key, so
-/// the builder and anything holding one can be logged safely.
-#[derive(Clone, PartialEq, Eq)]
-pub struct ApiKey(String);
+/// An Integration API key. Surrounding whitespace is trimmed. `Debug` prints `<expunged>`,
+/// [`Expunge::expunge`] replaces the key, and the memory is zeroized on drop (the `Expunge`
+/// derive moves the field out, so the drop guard sits on the field rather than the struct).
+#[derive(Clone, Expunge)]
+pub struct ApiKey(#[expunge(as = Zeroizing::new("<expunged>".to_string()))] Zeroizing<String>);
 
 impl ApiKey {
     pub fn new(key: impl AsRef<str>) -> Self {
-        Self(key.as_ref().trim().to_string())
+        Self(Zeroizing::new(key.as_ref().trim().to_string()))
     }
 
     fn header_value(&self) -> Result<HeaderValue> {
@@ -47,12 +50,6 @@ impl From<String> for ApiKey {
 impl From<&str> for ApiKey {
     fn from(key: &str) -> Self {
         Self::new(key)
-    }
-}
-
-impl fmt::Debug for ApiKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("ApiKey(<redacted>)")
     }
 }
 
@@ -257,7 +254,13 @@ mod tests {
     fn debug_hides_api_key() {
         let shown = format!("{:?}", Client::builder("h", "topsecret"));
         assert!(!shown.contains("topsecret"), "{shown}");
-        assert!(!format!("{:?}", ApiKey::new(" topsecret ")).contains("topsecret"));
+        assert_eq!(format!("{:?}", ApiKey::new(" topsecret ")), "<expunged>");
         assert_eq!(ApiKey::new(" k\n").header_value().unwrap(), "k");
+    }
+
+    #[test]
+    fn expunged_key_is_replaced() {
+        let key = ApiKey::new("topsecret").expunge();
+        assert_eq!(key.header_value().unwrap(), "<expunged>");
     }
 }

@@ -7,6 +7,7 @@
 
 use std::{collections::HashMap, fmt::Debug, future::Future, sync::Arc, time::Duration};
 
+use expunge::{Expunge, Expunged};
 use futures::StreamExt;
 use kube::{
     Api, CustomResourceExt, Resource, ResourceExt,
@@ -341,10 +342,7 @@ async fn apply<K: External>(api: &Api<K>, obj: &K, ctx: &Context) -> Result<Acti
         "",
     ));
 
-    let at_provider = observed.map(|mut v| {
-        unifi_api::redact::redact(&mut v);
-        v
-    });
+    let at_provider = observed.map(|v| Expunged::from(ConsoleObject(v)));
     write_managed_status(api, obj, at_provider, external, conditions).await?;
     Ok(Action::requeue(poll_interval(obj, ctx)))
 }
@@ -483,16 +481,27 @@ async fn set_external_name<K: ManagedResource>(
     Ok(())
 }
 
+/// A console object as the API returned it. Expunging it redacts the secret fields, so only an
+/// [`Expunged`] one can reach `status.atProvider`.
+pub struct ConsoleObject(pub Value);
+
+impl Expunge for ConsoleObject {
+    fn expunge(mut self) -> Self {
+        unifi_api::redact::redact(&mut self.0);
+        self
+    }
+}
+
 async fn write_managed_status<K: ManagedResource>(
     api: &Api<K>,
     obj: &K,
-    at_provider: Option<Value>,
+    at_provider: Option<Expunged<ConsoleObject>>,
     external_name: Option<String>,
     conditions: Vec<Condition>,
 ) -> Result<(), Error> {
     let conditions = merge_conditions(obj.conditions(), conditions, obj.meta().generation);
     let status = json!({
-        "atProvider": at_provider,
+        "atProvider": at_provider.as_deref().map(|o| &o.0),
         "externalName": external_name,
         "observedGeneration": obj.meta().generation,
         "conditions": conditions,
@@ -626,6 +635,15 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, Error::Invalid(_)), "{err}");
+    }
+
+    #[test]
+    fn console_objects_are_redacted_when_expunged() {
+        let o = Expunged::from(ConsoleObject(json!({"name": "x", "passphrase": "hunter2"})));
+        assert_eq!(
+            o.0,
+            json!({"name": "x", "passphrase": unifi_api::redact::REDACTED})
+        );
     }
 
     #[test]
