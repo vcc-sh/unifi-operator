@@ -180,11 +180,40 @@ fn ref_names(v: &Value, plural: bool) -> Option<Vec<String>> {
 
 /// Paths at which `observed` does not match `desired`. Only fields present in `desired` are
 /// compared, so server-managed fields in the observed object (ids, metadata, counters) never
-/// count as drift. Lists are compared in order.
+/// count as drift. Lists are compared in order except the [`UNORDERED_LISTS`], which the console
+/// stores in an order of its own.
 pub fn diff(desired: &Value, observed: &Value) -> Vec<String> {
     let mut out = Vec::new();
     diff_into(desired, observed, String::new(), &mut out);
     out
+}
+
+/// Scalar lists whose order carries no meaning and is not kept by the console: a WiFi
+/// broadcast's bands come back as `[5.0, 2.4]` whatever was sent, and a zone's networks are a
+/// set. Compared as multisets so a reordering is not drift (which, with Update allowed, would
+/// be re-sent on every reconcile and never converge).
+const UNORDERED_LISTS: &[&str] = &["broadcastingFrequenciesGHz", "networkIds"];
+
+/// The field name a path ends in: `a.b[2].c` is `c`, `a.b` is `b`.
+fn last_key(path: &str) -> &str {
+    let segment = path.rsplit('.').next().unwrap_or(path);
+    segment.split('[').next().unwrap_or(segment)
+}
+
+/// Whether two scalar lists hold the same values, order aside. Numbers compare as f64 like the
+/// positional case, so `5` and `5.0` are the same value.
+fn same_multiset(a: &[Value], b: &[Value]) -> bool {
+    fn key(v: &Value) -> String {
+        match v {
+            Value::Number(n) => n.as_f64().map_or_else(|| n.to_string(), |f| f.to_string()),
+            other => other.to_string(),
+        }
+    }
+    let mut a: Vec<String> = a.iter().map(key).collect();
+    let mut b: Vec<String> = b.iter().map(key).collect();
+    a.sort();
+    b.sort();
+    a == b
 }
 
 fn diff_into(desired: &Value, observed: &Value, path: String, out: &mut Vec<String>) {
@@ -206,6 +235,13 @@ fn diff_into(desired: &Value, observed: &Value, path: String, out: &mut Vec<Stri
         (Value::Array(d), Value::Array(o)) => {
             if d.len() != o.len() {
                 out.push(format!("{path}[len {} != {}]", d.len(), o.len()));
+                return;
+            }
+            let scalars = d.iter().chain(o).all(|v| !v.is_object() && !v.is_array());
+            if scalars && UNORDERED_LISTS.contains(&last_key(&path)) {
+                if !same_multiset(d, o) {
+                    out.push(path);
+                }
                 return;
             }
             for (i, (dv, ov)) in d.iter().zip(o).enumerate() {
@@ -321,5 +357,34 @@ mod tests {
             diff(&json!({"l": [1]}), &json!({"l": []})),
             vec!["l[len 1 != 0]"]
         );
+    }
+
+    #[test]
+    fn unordered_lists_are_compared_as_sets() {
+        let desired = json!({"broadcastingFrequenciesGHz": [2.4, 5.0], "networkIds": ["a", "b"]});
+        let observed = json!({"broadcastingFrequenciesGHz": [5, 2.4], "networkIds": ["b", "a"]});
+        assert!(diff(&desired, &observed).is_empty());
+        let observed = json!({"broadcastingFrequenciesGHz": [6.0, 2.4], "networkIds": ["b", "b"]});
+        assert_eq!(
+            diff(&desired, &observed),
+            vec!["broadcastingFrequenciesGHz", "networkIds"]
+        );
+        // Nested under a path, still by field name; other lists stay positional.
+        assert!(
+            diff(
+                &json!({"source": {"networkIds": ["a", "b"]}, "orderedIds": ["a", "b"]}),
+                &json!({"source": {"networkIds": ["b", "a"]}, "orderedIds": ["a", "b"]}),
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            diff(
+                &json!({"orderedIds": ["a", "b"]}),
+                &json!({"orderedIds": ["b", "a"]})
+            ),
+            vec!["orderedIds[0]", "orderedIds[1]"]
+        );
+        assert_eq!(last_key("a.b[2].c"), "c");
+        assert_eq!(last_key("networkIds"), "networkIds");
     }
 }
