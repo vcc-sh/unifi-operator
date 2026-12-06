@@ -17,7 +17,10 @@ trademarks of Ubiquiti Inc.
 | [`unifi-operator`](crates/unifi-operator) | Kubernetes operator: ten CRDs (`ProviderConfig` plus nine managed kinds) and their controllers; `crds` prints the manifests. |
 | [`charts/unifi-operator`](charts/unifi-operator) | Helm chart: CRDs, RBAC, Deployment. |
 
-See [docs/DESIGN.md](docs/DESIGN.md) for the conventions and the reconciliation algorithm.
+**Documentation:** the project's GitLab Pages site (built from `docs/`) has the getting-started
+guide, architecture diagrams, the `unifictl` and secrets guides, worked examples per kind, and
+the field-by-field CRD reference. [docs/DESIGN.md](docs/DESIGN.md) records the design decisions;
+[AGENTS.md](AGENTS.md) is what to read before changing code.
 
 ## Requirements
 
