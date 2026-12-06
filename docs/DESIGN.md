@@ -153,7 +153,8 @@ backs off exponentially from 5 s to 10 min per object.
 ## Adoption
 
 `unifictl export` writes the console's objects as YAML, one file each. `unifictl import` turns
-an export into custom resources with `external-name` set and `managementPolicies: ["Observe"]`,
+an export into custom resources with `external-name` set (except orderings, which the controller
+names from their resolved zone references) and `managementPolicies: ["Observe"]`,
 so the first apply changes nothing. Ids of other exported objects become `…Ref` fields naming
 those resources; ids of objects not imported stay ids. Console-made objects are left out except
 for the kinds named by `--include-system`, the built-in firewall zones and the default network

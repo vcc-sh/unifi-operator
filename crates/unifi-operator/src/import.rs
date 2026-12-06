@@ -288,9 +288,17 @@ fn convert<K: External>(
     secrets: &mut SecretData,
 ) -> Result<Imported, Error> {
     let kind: &'static str = K::kind(&()).into_owned().leak();
-    let external = K::external_name_of(&object.value).ok_or_else(|| Error::NoExternalName {
-        path: object.path.clone(),
-    })?;
+    // Kinds that only ever exist on the console (orderings) are named by what they order, which
+    // the controller derives from the resolved spec; an annotation would only repeat it as ids.
+    let external = if K::SUPPORTS_CREATE {
+        Some(
+            K::external_name_of(&object.value).ok_or_else(|| Error::NoExternalName {
+                path: object.path.clone(),
+            })?,
+        )
+    } else {
+        None
+    };
     let mut body = object.value.clone();
     if let Some(map) = body.as_object_mut() {
         map.remove("id");
@@ -322,10 +330,12 @@ fn convert<K: External>(
     if let Some(ns) = &options.namespace {
         metadata.insert("namespace".into(), json!(ns));
     }
-    metadata.insert(
-        "annotations".into(),
-        json!({ annotations::EXTERNAL_NAME: external }),
-    );
+    if let Some(external) = external {
+        metadata.insert(
+            "annotations".into(),
+            json!({ annotations::EXTERNAL_NAME: external }),
+        );
+    }
     let manifest = json!({
         "apiVersion": K::api_version(&()),
         "kind": kind,
@@ -692,9 +702,9 @@ mod tests {
         let dir = export();
         let import = super::import(dir.path(), &options()).unwrap();
         let ordering = find(&import, "FirewallPolicyOrdering", "internal--external");
-        assert_eq!(
-            ordering["metadata"]["annotations"][annotations::EXTERNAL_NAME],
-            format!("{ZONE}--{SYSTEM_ZONE}")
+        assert!(
+            ordering["metadata"].get("annotations").is_none(),
+            "orderings are named by their zone pair, not adopted by id: {ordering}"
         );
         let fp = &ordering["spec"]["forProvider"];
         assert_eq!(
