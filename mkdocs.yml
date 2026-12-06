@@ -41,6 +41,7 @@ plugins:
 markdown_extensions:
   - admonition
   - attr_list
+  - md_in_html
   - tables
   - toc:
       permalink: true
@@ -48,12 +49,25 @@ markdown_extensions:
   - pymdownx.snippets:
       base_path: [.]
       check_paths: true
-  - pymdownx.superfences
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
   - pymdownx.tabbed:
       alternate_style: true
 
 nav:
   - Overview: index.md
-  - Schemas and editor support: schemas.md
-  - CRD reference: reference.md
-  - Design: DESIGN.md
+  - Getting started: getting-started.md
+  - Architecture: architecture.md
+  - unifictl: unifictl.md
+  - Secrets: secrets.md
+  - Examples: examples.md
+  - Operating: operating.md
+  - Reference:
+      - Schemas and editor support: schemas.md
+      - CRD reference: reference.md
+  - Project:
+      - Design: DESIGN.md
+      - Working in the repository: contributing.md
