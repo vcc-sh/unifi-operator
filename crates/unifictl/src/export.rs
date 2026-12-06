@@ -26,7 +26,7 @@
 //! diffs cleanly. Objects are the console's view; nothing is rewritten except redaction.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
 };
@@ -497,6 +497,12 @@ fn stem_of(value: &Value) -> String {
         .unwrap_or_else(|| "unnamed".into())
 }
 
+/// The `id` of the object a stale export file holds, if it parses as one.
+fn stale_id(path: &Path) -> Option<String> {
+    let value: Value = serde_yaml_ng::from_str(&fs::read_to_string(path).ok()?).ok()?;
+    value.get("id")?.as_str().map(str::to_owned)
+}
+
 /// Lower-case ASCII letters, digits and single dashes.
 pub fn slug(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -524,6 +530,8 @@ struct Writer {
     redact: bool,
     redacted: usize,
     written: Vec<PathBuf>,
+    /// Ids of the objects written, to tell a renamed file from a removed object when pruning.
+    written_ids: BTreeSet<String>,
 }
 
 impl Writer {
@@ -533,6 +541,7 @@ impl Writer {
             redact,
             redacted: 0,
             written: Vec::new(),
+            written_ids: BTreeSet::new(),
         }
     }
 
@@ -543,6 +552,9 @@ impl Writer {
         let path = self.root.join(rel.as_ref());
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
+        }
+        if let Some(id) = value.get("id").and_then(Value::as_str) {
+            self.written_ids.insert(id.to_owned());
         }
         let yaml = serde_yaml_ng::to_string(&sorted(value))?;
         fs::write(&path, yaml).with_context(|| format!("write {}", path.display()))?;
@@ -604,7 +616,8 @@ impl Writer {
         Ok(())
     }
 
-    /// Remove YAML files under the root that this run did not write.
+    /// Remove YAML files under the root that this run did not write: an object that is gone
+    /// from the console, or one now written under another name.
     fn prune(&self) -> Result<usize> {
         let mut removed = 0;
         let mut stack = vec![self.root.clone()];
@@ -619,7 +632,12 @@ impl Writer {
                 } else if path.extension().is_some_and(|e| e == "yaml")
                     && !self.written.contains(&path)
                 {
-                    warn!(file = %path.display(), "removing: object no longer exists");
+                    match stale_id(&path) {
+                        Some(id) if self.written_ids.contains(&id) => {
+                            info!(file = %path.display(), "removing: object now written under another name")
+                        }
+                        _ => warn!(file = %path.display(), "removing: object no longer exists"),
+                    }
                     fs::remove_file(&path)?;
                     removed += 1;
                 }
@@ -720,10 +738,12 @@ mod tests {
             ]
         );
 
-        // A stale file is pruned, written ones stay.
+        // Stale files are pruned whether the object is gone or merely renamed; written ones stay.
         fs::write(dir.join("x/stale.yaml"), "a: 1\n").unwrap();
-        assert_eq!(w.prune().unwrap(), 1);
+        fs::write(dir.join("x/renamed.yaml"), "id: '1'\nname: same\n").unwrap();
+        assert_eq!(w.prune().unwrap(), 2);
         assert!(!dir.join("x/stale.yaml").exists());
+        assert!(!dir.join("x/renamed.yaml").exists());
         assert!(dir.join("x/other.yaml").exists());
         fs::remove_dir_all(&dir).unwrap();
     }
