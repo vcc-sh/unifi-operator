@@ -8,7 +8,7 @@
 //! kind's own types before it is returned.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -62,9 +62,11 @@ pub struct Options {
     /// `spec.providerConfigRef.name`, or none for the default.
     pub provider_config: Option<String>,
     pub policies: ManagementPolicies,
-    /// Also import objects the console made itself (`metadata.origin` other than
-    /// `USER_DEFINED`: system-defined and derived).
-    pub include_system: bool,
+    /// Kinds whose console-made objects (`metadata.origin` other than `USER_DEFINED`:
+    /// system-defined and derived) are imported as well. Other kinds import only what the user
+    /// made. Built-in zones are the usual case: once they are resources, the policies and
+    /// orderings that point at them reference them by name instead of by id.
+    pub include_system: BTreeSet<Kind>,
     /// Secret every `…SecretRef` points at.
     pub secret_name: String,
 }
@@ -132,8 +134,10 @@ const COLLECTIONS: &[(&str, Kind, &str)] = &[
 /// The one ordering object of a site, exported as a single file.
 const ACL_ORDERING: (&str, &str) = ("acl/ordering.yaml", "acl-ordering.yaml");
 
-#[derive(Clone, Copy, Debug)]
-enum Kind {
+/// A resource kind the import produces; the CLI name is the kebab-case of the kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, clap::ValueEnum, strum::Display)]
+#[strum(serialize_all = "kebab-case")]
+pub enum Kind {
     Network,
     WifiBroadcast,
     FirewallZone,
@@ -187,13 +191,13 @@ pub fn import(export_dir: &Path, options: &Options) -> Result<Import, Error> {
         paths.sort();
         for path in paths {
             let value = load(&path)?;
-            if !options.include_system
+            if !options.include_system.contains(kind)
                 && let Some(origin) = origin(&value)
                 && origin != "USER_DEFINED"
             {
                 out.skipped.push((
                     path,
-                    format!("{origin}: not user-defined; pass --include-system"),
+                    format!("{origin}: not user-defined; pass --include-system {kind}"),
                 ));
                 continue;
             }
@@ -485,8 +489,15 @@ mod tests {
             namespace: Some("unifi".into()),
             provider_config: None,
             policies: ManagementPolicies(vec![crate::crd::ManagementPolicy::Observe]),
-            include_system: false,
+            include_system: BTreeSet::new(),
             secret_name: "unifi-wifi".into(),
+        }
+    }
+
+    fn with_system(kinds: impl IntoIterator<Item = Kind>) -> Options {
+        Options {
+            include_system: kinds.into_iter().collect(),
+            ..options()
         }
     }
 
@@ -626,6 +637,54 @@ mod tests {
         );
         assert_eq!(policy["destination"]["zoneId"], SYSTEM_ZONE, "{policy}");
         assert!(policy["destination"].get("zoneRef").is_none());
+    }
+
+    #[test]
+    fn included_system_kinds_are_imported_and_referenced_by_name() {
+        let dir = export();
+        let import = super::import(dir.path(), &with_system([Kind::FirewallZone])).unwrap();
+        let skipped: Vec<&str> = import
+            .skipped
+            .iter()
+            .filter_map(|(p, _)| p.file_name().and_then(|f| f.to_str()))
+            .collect();
+        assert_eq!(skipped, ["derived.yaml"], "{:?}", import.skipped);
+
+        let external = find(&import, "FirewallZone", "external");
+        assert_eq!(
+            external["metadata"]["annotations"][annotations::EXTERNAL_NAME],
+            SYSTEM_ZONE
+        );
+        assert_eq!(external["spec"]["forProvider"]["name"], "External");
+
+        let policy = &find(&import, "FirewallPolicy", "allow-dns")["spec"]["forProvider"];
+        assert_eq!(
+            policy["destination"]["zoneRef"],
+            json!({"name": "external"}),
+            "{policy}"
+        );
+        assert!(policy["destination"].get("zoneId").is_none());
+        let ordering =
+            &find(&import, "FirewallPolicyOrdering", "internal--external")["spec"]["forProvider"];
+        assert_eq!(
+            ordering["destinationFirewallZoneRef"],
+            json!({"name": "external"}),
+            "{ordering}"
+        );
+    }
+
+    #[test]
+    fn cli_names_are_the_kebab_case_kinds() {
+        let names: Vec<String> = <Kind as clap::ValueEnum>::value_variants()
+            .iter()
+            .map(|k| {
+                let cli =
+                    clap::ValueEnum::to_possible_value(k).expect("every variant has a CLI name");
+                assert_eq!(cli.get_name(), k.to_string());
+                cli.get_name().to_owned()
+            })
+            .collect();
+        assert!(names.contains(&"firewall-zone".to_owned()), "{names:?}");
     }
 
     #[test]
