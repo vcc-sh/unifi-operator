@@ -11,9 +11,11 @@ rest of the site with `unifictl`.
     git clone <this repository>
     cd unifi-operator
     helm install unifi-operator charts/unifi-operator \
-      --namespace unifi-system --create-namespace \
-      --set image.tag=latest          # until the first release tag; then the default tag is right
+      --namespace unifi-system --create-namespace
     ```
+
+    The chart defaults `image.tag` to `v<appVersion>`, the matching release; set it to `latest`
+    or a short commit sha to run a build from the default branch.
 
 === "From the Helm registry"
 
@@ -25,8 +27,7 @@ rest of the site with `unifictl`.
       --namespace unifi-system --create-namespace
     ```
 
-    The chart's `appVersion` is the image tag, so no tag override is needed. (Nothing is
-    published there until the first `v0.1.0` tag; use the repository until then.)
+    The chart's `appVersion` is the image tag, so no tag override is needed.
 
 The chart installs the CRDs as templates (so upgrades update them), a ServiceAccount, a
 ClusterRole limited to the operator's own API group plus `get` on Secrets, and a Deployment
