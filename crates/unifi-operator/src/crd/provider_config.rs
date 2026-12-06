@@ -40,7 +40,9 @@ fn default_api_key_key() -> String {
 )]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderConfigSpec {
-    /// Console address, for example `https://192.0.2.1`. The Integration API path is appended.
+    /// Console address, for example `https://192.0.2.1` or `console.example.net:8443`. `https://`
+    /// is assumed and the Integration API path is appended when missing.
+    #[schemars(length(min = 1))]
     pub console: String,
     /// Site to manage, by name or internal reference. Required when the console has several.
     #[serde(default, skip_serializing_if = "Option::is_none")]

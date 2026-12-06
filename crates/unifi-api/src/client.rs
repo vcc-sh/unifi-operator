@@ -1,10 +1,13 @@
 //! Connection setup: base URL, API key header, TLS options.
 
-use std::time::Duration;
+use std::{fmt, str::FromStr, time::Duration};
 
 use expunge::Expunge;
 use progenitor_client::ClientInfo;
-use reqwest::header::{ACCEPT, HeaderMap, HeaderName, HeaderValue};
+use reqwest::{
+    Url,
+    header::{ACCEPT, HeaderMap, HeaderName, HeaderValue},
+};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -22,15 +25,23 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
 const API_KEY_HEADER: HeaderName = HeaderName::from_static("x-api-key");
 
-/// An Integration API key. Surrounding whitespace is trimmed. `Debug` prints `<expunged>`,
+/// An Integration API key: non-empty after trimming and valid as an HTTP header value, so a
+/// client built from one cannot fail on its credentials. `Debug` prints `<expunged>`,
 /// [`Expunge::expunge`] replaces the key, and the memory is zeroized on drop (the `Expunge`
 /// derive moves the field out, so the drop guard sits on the field rather than the struct).
 #[derive(Clone, Expunge)]
 pub struct ApiKey(#[expunge(as = Zeroizing::new("<expunged>".to_string()))] Zeroizing<String>);
 
 impl ApiKey {
-    pub fn new(key: impl AsRef<str>) -> Self {
-        Self(Zeroizing::new(key.as_ref().trim().to_string()))
+    /// Trims surrounding whitespace (a key read from a file usually ends in a newline).
+    pub fn try_new(key: impl AsRef<str>) -> Result<Self> {
+        let key = key.as_ref().trim();
+        if key.is_empty() {
+            return Err(Error::Config("API key is empty".into()));
+        }
+        HeaderValue::from_str(key)
+            .map_err(|_| Error::Config("API key contains invalid header characters".into()))?;
+        Ok(Self(Zeroizing::new(key.to_string())))
     }
 
     fn header_value(&self) -> Result<HeaderValue> {
@@ -41,15 +52,68 @@ impl ApiKey {
     }
 }
 
-impl From<String> for ApiKey {
-    fn from(key: String) -> Self {
-        Self::new(key)
+impl FromStr for ApiKey {
+    type Err = Error;
+
+    fn from_str(s: &str) -> Result<Self> {
+        Self::try_new(s)
     }
 }
 
-impl From<&str> for ApiKey {
-    fn from(key: &str) -> Self {
-        Self::new(key)
+/// Where a UniFi Network console serves the Integration API. Built from the address an operator
+/// writes down (`https://10.0.0.1`, `console.example.net:8443/`, or the full integration URL):
+/// whitespace and trailing slashes are dropped, `https://` is assumed when no scheme is given,
+/// and [`INTEGRATION_PATH`] is appended when missing. Anything that is not a URL after that is
+/// rejected, so a [`Client`] built from one always has somewhere to send requests.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ConsoleAddress(Url);
+
+impl ConsoleAddress {
+    pub fn parse(address: &str) -> Result<Self> {
+        let console = address.trim();
+        if console.is_empty() {
+            return Err(Error::Config("console address is empty".into()));
+        }
+        let (scheme, rest) = console.split_once("://").unwrap_or(("https", console));
+        let rest = rest.trim_end_matches('/');
+        let authority = rest.find('/').map_or(rest, |i| &rest[..i]);
+        if authority.is_empty() {
+            return Err(Error::Config(format!(
+                "console address {address:?} has no host"
+            )));
+        }
+        let full = if rest.ends_with(INTEGRATION_PATH) {
+            format!("{scheme}://{rest}")
+        } else {
+            format!("{scheme}://{rest}{INTEGRATION_PATH}")
+        };
+        let url = Url::parse(&full)
+            .map_err(|e| Error::Config(format!("console address {address:?}: {e}")))?;
+        if url.host().is_none() {
+            return Err(Error::Config(format!(
+                "console address {address:?} has no host"
+            )));
+        }
+        Ok(Self(url))
+    }
+
+    /// The URL requests are sent to, including the integration path.
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl FromStr for ConsoleAddress {
+    type Err = Error;
+
+    fn from_str(s: &str) -> Result<Self> {
+        Self::parse(s)
+    }
+}
+
+impl fmt::Display for ConsoleAddress {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 
@@ -62,12 +126,11 @@ pub struct Client {
 }
 
 impl Client {
-    /// Start configuring a connection. `console` is the console's address (`https://10.0.0.1`
-    /// or `https://console.example.net`); the integration path is appended when missing.
-    pub fn builder(console: impl Into<String>, api_key: impl Into<ApiKey>) -> ClientBuilder {
+    /// Start configuring a connection.
+    pub fn builder(console: ConsoleAddress, api_key: ApiKey) -> ClientBuilder {
         ClientBuilder {
-            console: console.into(),
-            api_key: api_key.into(),
+            console,
+            api_key,
             accept_invalid_certs: false,
             timeout: DEFAULT_TIMEOUT,
             user_agent: concat!("unifi-api/", env!("CARGO_PKG_VERSION")).to_string(),
@@ -134,7 +197,7 @@ impl Client {
 /// Configures and builds a [`Client`].
 #[derive(Clone, Debug)]
 pub struct ClientBuilder {
-    console: String,
+    console: ConsoleAddress,
     api_key: ApiKey,
     accept_invalid_certs: bool,
     timeout: Duration,
@@ -171,24 +234,12 @@ impl ClientBuilder {
     }
 
     /// The URL requests are sent to.
-    pub fn base_url(&self) -> Result<String> {
-        let console = self.console.trim().trim_end_matches('/');
-        if console.is_empty() {
-            return Err(Error::Config("console address is empty".into()));
-        }
-        let with_scheme = if console.contains("://") {
-            console.to_string()
-        } else {
-            format!("https://{console}")
-        };
-        Ok(if with_scheme.ends_with(INTEGRATION_PATH) {
-            with_scheme
-        } else {
-            format!("{with_scheme}{INTEGRATION_PATH}")
-        })
+    pub fn base_url(&self) -> &str {
+        self.console.as_str()
     }
 
-    /// Build with a `reqwest::Client` configured from this builder.
+    /// Build with a `reqwest::Client` configured from this builder. The address and key were
+    /// checked when they were constructed; this fails only if the HTTP stack cannot be set up.
     pub fn build(self) -> Result<Client> {
         let http = reqwest::Client::builder()
             .default_headers(self.default_headers()?)
@@ -197,16 +248,15 @@ impl ClientBuilder {
             .danger_accept_invalid_certs(self.accept_invalid_certs)
             .build()
             .map_err(Error::Transport)?;
-        self.build_with(http)
+        Ok(self.build_with(http))
     }
 
     /// Build on a caller-supplied `reqwest::Client` (custom roots, proxies, tracing). The API
     /// key header is still required: use [`ClientBuilder::default_headers`] when assembling it.
-    pub fn build_with(self, http: reqwest::Client) -> Result<Client> {
-        let base = self.base_url()?;
-        Ok(Client {
-            inner: generated::Client::new_with_client(&base, http),
-        })
+    pub fn build_with(self, http: reqwest::Client) -> Client {
+        Client {
+            inner: generated::Client::new_with_client(self.base_url(), http),
+        }
     }
 }
 
@@ -214,36 +264,66 @@ impl ClientBuilder {
 mod tests {
     use super::*;
 
-    fn builder(console: &str) -> ClientBuilder {
-        Client::builder(console, "k")
+    fn console(address: &str) -> String {
+        ConsoleAddress::parse(address).unwrap().to_string()
     }
 
     #[test]
-    fn base_url_appends_integration_path() {
+    fn console_address_appends_integration_path() {
         assert_eq!(
-            builder("https://10.0.0.1").base_url().unwrap(),
+            console("https://10.0.0.1"),
             "https://10.0.0.1/proxy/network/integration"
         );
         assert_eq!(
-            builder("10.0.0.1/").base_url().unwrap(),
+            console(" 10.0.0.1/ "),
             "https://10.0.0.1/proxy/network/integration"
         );
         assert_eq!(
-            builder("https://c.example.net/proxy/network/integration")
-                .base_url()
-                .unwrap(),
-            "https://c.example.net/proxy/network/integration"
+            console("c.example.net:8443"),
+            "https://c.example.net:8443/proxy/network/integration"
+        );
+        assert_eq!(
+            console("http://c.example.net/proxy/network/integration"),
+            "http://c.example.net/proxy/network/integration"
         );
     }
 
     #[test]
-    fn empty_console_is_rejected() {
-        assert!(matches!(builder("  ").base_url(), Err(Error::Config(_))));
+    fn console_address_rejects_non_urls() {
+        for bad in [
+            "",
+            "  ",
+            "https://",
+            "https:// spaced host",
+            "/proxy/network/integration",
+        ] {
+            assert!(
+                matches!(ConsoleAddress::parse(bad), Err(Error::Config(_))),
+                "{bad:?} was accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn api_key_is_trimmed_and_non_empty() {
+        assert_eq!(
+            ApiKey::try_new(" k\n").unwrap().header_value().unwrap(),
+            "k"
+        );
+        assert!(matches!(ApiKey::try_new(" \n"), Err(Error::Config(_))));
+        assert!(
+            matches!(ApiKey::try_new("k\u{e9}y"), Err(Error::Config(_))),
+            "non-ASCII"
+        );
     }
 
     #[test]
     fn api_key_header_is_sensitive() {
-        let headers = builder("h").default_headers().unwrap();
+        let builder = Client::builder(
+            ConsoleAddress::parse("h").unwrap(),
+            ApiKey::try_new("k").unwrap(),
+        );
+        let headers = builder.default_headers().unwrap();
         let key = headers.get("x-api-key").unwrap();
         assert!(key.is_sensitive());
         assert_eq!(key, "k");
@@ -252,15 +332,21 @@ mod tests {
 
     #[test]
     fn debug_hides_api_key() {
-        let shown = format!("{:?}", Client::builder("h", "topsecret"));
+        let builder = Client::builder(
+            ConsoleAddress::parse("h").unwrap(),
+            ApiKey::try_new("topsecret").unwrap(),
+        );
+        let shown = format!("{builder:?}");
         assert!(!shown.contains("topsecret"), "{shown}");
-        assert_eq!(format!("{:?}", ApiKey::new(" topsecret ")), "<expunged>");
-        assert_eq!(ApiKey::new(" k\n").header_value().unwrap(), "k");
+        assert_eq!(
+            format!("{:?}", ApiKey::try_new("topsecret").unwrap()),
+            "<expunged>"
+        );
     }
 
     #[test]
     fn expunged_key_is_replaced() {
-        let key = ApiKey::new("topsecret").expunge();
+        let key = ApiKey::try_new("topsecret").unwrap().expunge();
         assert_eq!(key.header_value().unwrap(), "<expunged>");
     }
 }

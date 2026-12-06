@@ -1,7 +1,5 @@
 //! Custom resource types.
 
-use std::time::Duration;
-
 use chrono::{SecondsFormat, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -178,35 +176,6 @@ pub fn merge_conditions(
     new
 }
 
-/// Parse a Go-style duration such as `5m`, `1h30m`, `90s`. `None` for anything else,
-/// including values too large for a [`Duration`].
-pub fn parse_duration(s: &str) -> Option<Duration> {
-    let s = s.trim();
-    if s.is_empty() {
-        return None;
-    }
-    let mut total = 0f64;
-    let mut number = String::new();
-    for c in s.chars() {
-        if c.is_ascii_digit() || c == '.' {
-            number.push(c);
-        } else {
-            let n: f64 = number.parse().ok()?;
-            number.clear();
-            total += match c {
-                'h' => n * 3600.0,
-                'm' => n * 60.0,
-                's' => n,
-                _ => return None,
-            };
-        }
-    }
-    if !number.is_empty() {
-        return None;
-    }
-    Duration::try_from_secs_f64(total).ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,15 +236,5 @@ mod tests {
         );
         assert_eq!(merged[0].observed_generation, Some(3));
         assert!(merged[1].last_transition_time.is_some());
-    }
-
-    #[test]
-    fn go_durations() {
-        assert_eq!(parse_duration("5m"), Some(Duration::from_secs(300)));
-        assert_eq!(parse_duration("1h30m"), Some(Duration::from_secs(5400)));
-        assert_eq!(parse_duration("90s"), Some(Duration::from_secs(90)));
-        assert_eq!(parse_duration("5"), None);
-        assert_eq!(parse_duration("5d"), None);
-        assert_eq!(parse_duration("100000000000000000000h"), None, "overflow");
     }
 }

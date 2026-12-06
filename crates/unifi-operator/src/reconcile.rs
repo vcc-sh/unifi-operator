@@ -30,7 +30,7 @@ use crate::{
     FINALIZER, MANAGER, annotations,
     crd::{
         Condition, ConditionType, DeletionPolicy, ManagementPolicies, ManagementPolicy,
-        ProviderConfigRef, Reason, merge_conditions, parse_duration,
+        ProviderConfigRef, Reason, merge_conditions,
     },
     kinds::KubeResolver,
     provider::Providers,
@@ -450,10 +450,11 @@ fn backoff(attempt: u32) -> Duration {
     Duration::from_secs(5u64.saturating_mul(1u64 << doublings).min(600))
 }
 
+/// The `crossplane.io/poll-interval` annotation when it parses, otherwise the operator's default.
 fn poll_interval<K: ManagedResource>(obj: &K, ctx: &Context) -> Duration {
     obj.annotations()
         .get(annotations::POLL_INTERVAL)
-        .and_then(|s| parse_duration(s))
+        .and_then(|s| humantime::parse_duration(s).ok())
         .unwrap_or(ctx.default_poll)
 }
 

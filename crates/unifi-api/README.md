@@ -5,7 +5,8 @@ published OpenAPI document with [progenitor](https://github.com/oxidecomputer/pr
 
 Unofficial; not affiliated with Ubiquiti Inc.
 
-- `Client::builder(console, api_key)` configures the connection (API key header, TLS, timeout).
+- `Client::builder(ConsoleAddress, ApiKey)` configures the connection (API key header, TLS, timeout);
+  both inputs are validated when parsed, so building cannot fail on configuration.
 - `Client::raw()` is the generated client: one builder per API operation, named after its
   `operationId` (`get_firewall_zones`, `create_network`, `update_firewall_policy_ordering`, …).
 - `types` holds the request and response types. Type hierarchies in the document (networks by

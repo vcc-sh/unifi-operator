@@ -8,7 +8,7 @@ image:
 crds:
   install: true
 
-# How often an in-sync resource is re-checked against the console (Go duration).
+# How often an in-sync resource is re-checked against the console, for example `5m` or `1h 30m`.
 pollInterval: 5m
 
 # RUST_LOG filter.

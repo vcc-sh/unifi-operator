@@ -91,9 +91,10 @@ external-secrets, SOPS) rather than committed in clear. A `secretKeyRef` form is
 ## Using the client
 
 ```rust
-use unifi_api::{ApiResponse, Client, collect_all};
+use unifi_api::{ApiKey, ApiResponse, Client, ConsoleAddress, collect_all};
 
-let client = Client::builder("https://192.0.2.1", api_key)
+let console = ConsoleAddress::parse("https://192.0.2.1")?; // https:// and the API path are inferred
+let client = Client::builder(console, ApiKey::try_new(api_key)?)
     .accept_invalid_certs(true)
     .build()?;
 let site = client.site_id(None).await?;           // the one site of a single-site console
