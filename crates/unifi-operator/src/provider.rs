@@ -152,6 +152,8 @@ pub async fn run_provider_controller(ctx: Arc<Context>, shutdown: CancellationTo
             Err(e @ controller::Error::ReconcilerFailed(..)) => {
                 debug!(error = %e, "reconcile failed")
             }
+            // Deleted between the event and the reconcile; nothing to do for it.
+            Err(e @ controller::Error::ObjectNotFound(_)) => debug!(error = %e, "object gone"),
             Err(e) => warn!(error = %e, "controller error"),
         }
     })

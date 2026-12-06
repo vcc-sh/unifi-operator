@@ -23,7 +23,7 @@ use kube::{
     runtime::{
         Controller, controller,
         controller::Action,
-        finalizer::{Event, finalizer},
+        finalizer::{self, Event, finalizer},
         reflector::{ObjectRef, Store},
         watcher,
     },
@@ -65,6 +65,13 @@ pub enum Error {
     Serde(#[from] serde_json::Error),
     #[error("finalizer: {0}")]
     Finalizer(String),
+}
+
+/// What a console delete found: an object to remove, or none (someone else removed it first).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Deletion {
+    Deleted,
+    AlreadyGone,
 }
 
 /// An API client bound to one site.
@@ -168,7 +175,7 @@ pub trait External: ManagedResource {
     fn delete(
         cx: &ExternalContext,
         external: &str,
-    ) -> impl Future<Output = Result<(), Error>> + Send;
+    ) -> impl Future<Output = Result<Deletion, Error>> + Send;
 
     /// Locate an existing console object matching the desired one (by name) when no external
     /// name is known, so `Observe`-only resources can adopt without an annotation.
@@ -242,13 +249,27 @@ pub async fn reconcile<K: External>(obj: Arc<K>, ctx: Arc<Context>) -> Result<Ac
     .await;
 
     let key = format!("{}/{namespace}/{}", K::kind(&()), obj.name_any());
+    let outcome = finalizer_outcome(result);
+    if outcome.is_ok() {
+        ctx.failures.lock().remove(&key);
+    }
+    outcome
+}
+
+/// The finalizer wrapper's result as ours. A 404 while adding or removing the finalizer means
+/// the object was deleted under us (two reconciles race on a delete, and a rename is a delete
+/// plus a create); its deletion was the point, so that is not a failure.
+fn finalizer_outcome(result: Result<Action, finalizer::Error<Error>>) -> Result<Action, Error> {
     match result {
-        Ok(action) => {
-            ctx.failures.lock().remove(&key);
-            Ok(action)
+        Ok(action) => Ok(action),
+        Err(finalizer::Error::ApplyFailed(e) | finalizer::Error::CleanupFailed(e)) => Err(e),
+        Err(
+            finalizer::Error::AddFinalizer(kube::Error::Api(r))
+            | finalizer::Error::RemoveFinalizer(kube::Error::Api(r)),
+        ) if r.is_not_found() => {
+            debug!("object gone before its finalizer was updated");
+            Ok(Action::await_change())
         }
-        Err(kube::runtime::finalizer::Error::ApplyFailed(e))
-        | Err(kube::runtime::finalizer::Error::CleanupFailed(e)) => Err(e),
         Err(other) => Err(Error::Finalizer(other.to_string())),
     }
 }
@@ -438,8 +459,10 @@ async fn cleanup<K: External>(obj: &K, ctx: &Context) -> Result<Action, Error> {
             .providers
             .context(&ctx.kube, &namespace, &obj.provider_config_ref().name)
             .await?;
-        K::delete(&cx, &id).await?;
-        info!(external = %id, "deleted from console");
+        match K::delete(&cx, &id).await? {
+            Deletion::Deleted => info!(external = %id, "deleted from console"),
+            Deletion::AlreadyGone => debug!(external = %id, "already gone from console"),
+        }
     } else {
         debug!("orphaning console object");
     }
@@ -819,6 +842,28 @@ mod tests {
                 why: "console has no object x".into()
             }
         );
+    }
+
+    #[test]
+    fn finalizer_gone_is_not_a_failure() {
+        let api = |reason, code| {
+            kube::Error::Api(
+                kube::core::Status::failure("", reason)
+                    .with_code(code)
+                    .boxed(),
+            )
+        };
+        let gone = || api("NotFound", 404);
+        assert!(finalizer_outcome(Err(finalizer::Error::RemoveFinalizer(gone()))).is_ok());
+        assert!(finalizer_outcome(Err(finalizer::Error::AddFinalizer(gone()))).is_ok());
+        let conflict = api("Conflict", 409);
+        let err = finalizer_outcome(Err(finalizer::Error::RemoveFinalizer(conflict))).unwrap_err();
+        assert!(matches!(err, Error::Finalizer(_)), "{err}");
+        let err = finalizer_outcome(Err(finalizer::Error::CleanupFailed(Error::Provider(
+            "x".into(),
+        ))))
+        .unwrap_err();
+        assert!(matches!(err, Error::Provider(_)), "{err}");
     }
 
     #[test]

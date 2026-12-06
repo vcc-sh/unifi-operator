@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     crd::managed::managed_kind,
-    reconcile::{Error, External, ExternalContext, uuid},
+    reconcile::{Deletion, Error, External, ExternalContext, uuid},
 };
 
 /// `spec.forProvider` of a `FirewallPolicyOrdering`.
@@ -126,8 +126,9 @@ impl External for FirewallPolicyOrdering {
         observe_pair(cx, src, dst).await
     }
 
-    async fn delete(_cx: &ExternalContext, _external: &str) -> Result<(), Error> {
-        Ok(())
+    // Orderings belong to the console; nothing to remove.
+    async fn delete(_cx: &ExternalContext, _external: &str) -> Result<Deletion, Error> {
+        Ok(Deletion::AlreadyGone)
     }
 }
 
