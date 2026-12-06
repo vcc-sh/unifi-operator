@@ -21,4 +21,6 @@ tokio.workspace              = true
 tracing.workspace            = true
 tracing-subscriber.workspace = true
 unifi-api                    = { path = "../unifi-api" }
+unifi-operator               = { path = "../unifi-operator" }
 uuid.workspace               = true
+zeroize                      = "1"

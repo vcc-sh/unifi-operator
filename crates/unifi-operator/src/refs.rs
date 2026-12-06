@@ -13,7 +13,7 @@ use crate::reconcile::Error;
 
 /// Kinds a reference field can point at, derived from the field's name. Displays as the
 /// Kubernetes kind.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::Display)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, strum::Display)]
 pub enum RefKind {
     Network,
     FirewallZone,
