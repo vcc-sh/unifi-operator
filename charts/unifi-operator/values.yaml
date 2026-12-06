@@ -1,5 +1,5 @@
 image:
-  repository: registry.gitlab.stephensampson.dev/homelab/unifi-operator
+  repository: gitlab-registry.stephensampson.dev/homelab/unifi-operator
   tag: ""          # defaults to the chart's appVersion
   pullPolicy: IfNotPresent
 
