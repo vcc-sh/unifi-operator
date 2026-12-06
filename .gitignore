@@ -4,3 +4,8 @@
 /export/
 .idea/
 /dist/
+# Generated for the docs site (CI); see scripts/crd-schemas.py and crdoc.
+/docs/reference.md
+/docs/schemas/
+/docs/crds.yaml
+/site/

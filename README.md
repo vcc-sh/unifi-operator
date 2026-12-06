@@ -50,6 +50,9 @@ directory can live in a (private) git repository and show configuration drift as
 
 The export contains your network's addressing, VLANs and firewall rules. Keep it private.
 
+Documentation, including a field-by-field CRD reference and JSON schemas for editor completion,
+is published from `docs/` to the project's GitLab Pages site (see `docs/schemas.md`).
+
 ## Operator
 
 ```sh
