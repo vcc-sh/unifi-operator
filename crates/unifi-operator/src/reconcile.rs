@@ -494,7 +494,7 @@ fn backoff(attempt: u32) -> Duration {
     Duration::from_secs(5u64.saturating_mul(1u64 << doublings).min(600))
 }
 
-/// The `crossplane.io/poll-interval` annotation when it parses, otherwise the operator's default.
+/// The `poll-interval` annotation when it parses, otherwise the operator's default.
 fn poll_interval<K: ManagedResource>(obj: &K, ctx: &Context) -> Duration {
     obj.annotations()
         .get(annotations::POLL_INTERVAL)

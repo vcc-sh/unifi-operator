@@ -2,7 +2,7 @@
 //!
 //! Every managed kind follows the Crossplane managed-resource conventions (`spec.forProvider`,
 //! `spec.managementPolicies`, `spec.providerConfigRef`, `status.atProvider`, `Ready`/`Synced`
-//! conditions, the `crossplane.io/external-name` annotation) without requiring Crossplane.
+//! conditions, an `external-name` annotation) without requiring Crossplane.
 //!
 //! - [`crd`]: the custom resource types and the generated CRD manifests.
 //! - [`reconcile`]: the generic reconciler, parameterised by [`reconcile::External`].
@@ -24,9 +24,27 @@ pub const MANAGER: &str = "unifi-operator";
 /// Finalizer placed on managed resources.
 pub const FINALIZER: &str = "unifi.homelab.dev/managed";
 
-/// Annotations shared with Crossplane tooling.
+/// Annotations the operator reads and writes. Same meanings as Crossplane's `external-name`,
+/// `paused` and `poll-interval`, under this operator's own group.
 pub mod annotations {
-    pub const EXTERNAL_NAME: &str = "crossplane.io/external-name";
-    pub const PAUSED: &str = "crossplane.io/paused";
-    pub const POLL_INTERVAL: &str = "crossplane.io/poll-interval";
+    /// Console id of the object a resource manages; set it to adopt an existing object.
+    pub const EXTERNAL_NAME: &str = "unifi.homelab.dev/external-name";
+    /// `"true"` stops reconciling the resource until removed.
+    pub const PAUSED: &str = "unifi.homelab.dev/paused";
+    /// Per-resource drift poll interval (humantime), overriding the operator's default.
+    pub const POLL_INTERVAL: &str = "unifi.homelab.dev/poll-interval";
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn annotations_live_under_the_api_group() {
+            for key in [super::EXTERNAL_NAME, super::PAUSED, super::POLL_INTERVAL] {
+                assert_eq!(
+                    key.split_once('/').map(|(g, _)| g),
+                    Some(crate::GROUP),
+                    "{key}"
+                );
+            }
+        }
+    }
 }
