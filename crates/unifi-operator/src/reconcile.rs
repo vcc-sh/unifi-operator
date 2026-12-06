@@ -188,6 +188,11 @@ pub fn uuid(external: &str) -> Result<Uuid, Error> {
 }
 
 /// Entry point for every managed kind's controller.
+#[tracing::instrument(skip_all, fields(
+    kind = %K::kind(&()),
+    resource = %obj.name_any(),
+    namespace = %obj.namespace().unwrap_or_default(),
+))]
 pub async fn reconcile<K: External>(obj: Arc<K>, ctx: Arc<Context>) -> Result<Action, Error> {
     let namespace = obj.namespace().unwrap_or_default();
     let api: Api<K> = Api::namespaced(ctx.kube.clone(), &namespace);
@@ -266,7 +271,7 @@ async fn apply<K: External>(api: &Api<K>, obj: &K, ctx: &Context) -> Result<Acti
             since.to_rfc3339_opts(SecondsFormat::Secs, true),
             annotations::EXTERNAL_NAME,
         );
-        warn!(kind = K::kind(&()).as_ref(), name, "create incomplete");
+        warn!("create incomplete");
         let incomplete = Condition::new(
             ConditionType::Ready,
             false,
@@ -298,7 +303,7 @@ async fn apply<K: External>(api: &Api<K>, obj: &K, ctx: &Context) -> Result<Acti
         let Some(waiting) = waiting_on(&e) else {
             return Err(e);
         };
-        info!(kind = K::kind(&()).as_ref(), name, on = %e, "waiting");
+        info!(on = %e, "waiting");
         write_managed_status(api, obj, None, obj.external_name(), vec![waiting]).await?;
         return Ok(Action::requeue(WAIT_FOR_REFERENCE));
     }
@@ -324,7 +329,7 @@ async fn apply<K: External>(api: &Api<K>, obj: &K, ctx: &Context) -> Result<Acti
     {
         external = K::external_name_of(&found);
         if let Some(id) = &external {
-            info!(kind = K::kind(&()).as_ref(), name, external = %id, "adopted by name");
+            info!(external = %id, "adopted by name");
             observed = K::observe(&cx, id).await?;
         }
     }
@@ -348,7 +353,7 @@ async fn apply<K: External>(api: &Api<K>, obj: &K, ctx: &Context) -> Result<Acti
                     if let Err(record) =
                         annotate(api, &name, [(annotations::EXTERNAL_CREATE_FAILED, now())]).await
                     {
-                        warn!(kind = K::kind(&()).as_ref(), name, error = %record, "failed create not recorded");
+                        warn!(error = %record, "failed create not recorded");
                     }
                     return Err(e);
                 }
@@ -357,7 +362,7 @@ async fn apply<K: External>(api: &Api<K>, obj: &K, ctx: &Context) -> Result<Acti
             let id = K::external_name_of(&created).ok_or_else(|| {
                 Error::Invalid("console returned a created object without an id".into())
             })?;
-            info!(kind = K::kind(&()).as_ref(), name, external = %id, "created");
+            info!(external = %id, "created");
             annotate(
                 api,
                 &name,
@@ -386,7 +391,7 @@ async fn apply<K: External>(api: &Api<K>, obj: &K, ctx: &Context) -> Result<Acti
         }
         Step::Update { id, drift } => {
             let updated = K::update(&cx, &id, desired.to_value()).await?;
-            info!(kind = K::kind(&()).as_ref(), name, external = %id, fields = ?drift, "updated");
+            info!(external = %id, fields = ?drift, "updated");
             let remaining = diff(&desired, &updated);
             conditions.push(ready());
             conditions.push(if remaining.is_empty() {
@@ -424,7 +429,6 @@ async fn apply<K: External>(api: &Api<K>, obj: &K, ctx: &Context) -> Result<Acti
 }
 
 async fn cleanup<K: External>(obj: &K, ctx: &Context) -> Result<Action, Error> {
-    let name = obj.name_any();
     let wants_delete = K::SUPPORTS_CREATE
         && obj.deletion_policy() == DeletionPolicy::Delete
         && obj.management_policies().allows(ManagementPolicy::Delete);
@@ -435,12 +439,9 @@ async fn cleanup<K: External>(obj: &K, ctx: &Context) -> Result<Action, Error> {
             .context(&ctx.kube, &namespace, &obj.provider_config_ref().name)
             .await?;
         K::delete(&cx, &id).await?;
-        info!(kind = K::kind(&()).as_ref(), name, external = %id, "deleted from console");
+        info!(external = %id, "deleted from console");
     } else {
-        debug!(
-            kind = K::kind(&()).as_ref(),
-            name, "orphaning console object"
-        );
+        debug!("orphaning console object");
     }
     Ok(Action::await_change())
 }

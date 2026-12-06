@@ -139,6 +139,14 @@ Observe → compare → act, gated by `managementPolicies`:
 Ordering kinds (`FirewallPolicyOrdering`, `AclRuleOrdering`) hold a list of refs and are
 reconciled after the policies they order; a missing ref leaves `Ready=False` with the name.
 
+## Observability
+
+Logs are structured events on stdout, JSON by default (`--log-format text` for a terminal),
+filtered by `RUST_LOG`. Each controller runs in a `controller{kind}` span and each reconcile in
+a `reconcile{kind,resource,namespace}` span, so every line can be attributed without repeating the
+fields. The operator does not push logs anywhere itself: a cluster's log collector (Alloy,
+Fluent Bit, Vector) picks up the pod log, which keeps one path for every workload.
+
 Rate limits: the API returns 429 with `Retry-After`; honouring it is planned. Today every error
 backs off exponentially from 5 s to 10 min per object.
 

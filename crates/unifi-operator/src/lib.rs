@@ -14,6 +14,7 @@
 pub mod crd;
 pub mod import;
 pub mod kinds;
+pub mod logging;
 pub mod provider;
 pub mod reconcile;
 pub mod refs;

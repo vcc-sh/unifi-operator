@@ -3,7 +3,7 @@
 use std::{sync::Arc, time::Duration};
 
 use anyhow::{Context as _, Result};
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use tokio::{
     signal::unix::{SignalKind, signal},
     task::JoinSet,
@@ -15,6 +15,7 @@ use unifi_operator::{
         self, AclRule, AclRuleOrdering, DnsPolicy, FirewallPolicy, FirewallPolicyOrdering,
         FirewallZone, Network, TrafficMatchingList, WifiBroadcast,
     },
+    logging::{self, LogFormat},
     provider::run_provider_controller,
     reconcile::{Context, External, run_controller},
 };
@@ -26,8 +27,24 @@ const DRAIN_TIMEOUT: Duration = Duration::from_secs(25);
 #[derive(Parser)]
 #[command(version, about)]
 struct Cli {
+    #[command(flatten)]
+    logging: Logging,
     #[command(subcommand)]
     command: Command,
+}
+
+/// `RUST_LOG` sets the filter (default `info,kube=warn`).
+#[derive(Args)]
+struct Logging {
+    /// Line format on stdout.
+    #[arg(
+        long,
+        env = "UNIFI_OPERATOR_LOG_FORMAT",
+        default_value = "json",
+        value_enum,
+        global = true
+    )]
+    log_format: LogFormat,
 }
 
 #[derive(Subcommand)]
@@ -57,15 +74,10 @@ enum Outcome {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info,kube=warn".into()),
-        )
-        .json()
-        .init();
+    let cli = Cli::parse();
+    logging::init(cli.logging.log_format).context("initialise logging")?;
 
-    match Cli::parse().command {
+    match cli.command {
         Command::Crds => {
             for crd in kinds::crds() {
                 print!("---\n{}", serde_yaml_ng::to_string(&crd)?);

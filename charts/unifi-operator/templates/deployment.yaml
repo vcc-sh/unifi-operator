@@ -25,7 +25,9 @@ spec:
           args: [run, --poll-interval, {{ .Values.pollInterval | quote }}]
           env:
             - name: RUST_LOG
-              value: {{ .Values.logLevel | quote }}
+              value: {{ .Values.logging.filter | quote }}
+            - name: UNIFI_OPERATOR_LOG_FORMAT
+              value: {{ .Values.logging.format | quote }}
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
           resources:
