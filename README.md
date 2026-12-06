@@ -13,7 +13,7 @@ trademarks of Ubiquiti Inc.
 | Crate | What it is |
 |---|---|
 | [`unifi-api`](crates/unifi-api) | Client generated from Ubiquiti's OpenAPI document, plus a connection builder, one error type, and pagination. |
-| [`unifictl`](crates/unifictl) | CLI: `info`, `sites`, and `export`, which writes every configuration object of a site to a directory of YAML files. |
+| [`unifictl`](crates/unifictl) | CLI: `info`, `sites`, `export` (every configuration object of a site as a directory of YAML files) and `import` (an export as custom resources that adopt those objects). |
 | [`unifi-operator`](crates/unifi-operator) | Kubernetes operator: ten CRDs (`ProviderConfig` plus nine managed kinds) and their controllers; `crds` prints the manifests. |
 | [`charts/unifi-operator`](charts/unifi-operator) | Helm chart: CRDs, RBAC, Deployment. |
 
@@ -37,9 +37,10 @@ cargo build --release
 
 export UNIFI_CONSOLE=https://192.0.2.1
 export UNIFI_API_KEY_FILE=~/.config/unifi/api-key    # or UNIFI_API_KEY=...
-unifictl --insecure info                             # --insecure: factory self-signed certificate
-unifictl --insecure sites
-unifictl --insecure export --out ./export
+unifictl info --insecure                             # --insecure: factory self-signed certificate
+unifictl sites --insecure
+unifictl export --insecure --out ./export
+unifictl import ./export --namespace unifi --out ./manifests   # Observe-only resources adopting by id
 ```
 
 `export` writes one YAML file per network, WiFi broadcast, firewall zone and policy, firewall

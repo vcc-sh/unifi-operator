@@ -1,4 +1,5 @@
-//! `unifictl`: inspect a UniFi Network console and export its configuration as files.
+//! `unifictl`: inspect a UniFi Network console, export its configuration as files, and turn an
+//! export into custom resources for the operator.
 
 use std::{path::PathBuf, str::FromStr};
 
@@ -7,12 +8,11 @@ use clap::{Args, Parser, Subcommand};
 use unifi_api::{ApiKey, Client, ConsoleAddress};
 
 mod export;
+mod import;
 
 #[derive(Parser)]
 #[command(version, about, propagate_version = true)]
 struct Cli {
-    #[command(flatten)]
-    connection: Connection,
     #[command(subcommand)]
     command: Command,
 }
@@ -61,14 +61,22 @@ impl ApiKeySource {
     }
 }
 
+/// Commands that talk to a console carry the connection flags; `import` works offline.
 #[derive(Subcommand)]
 enum Command {
     /// Print the Network application version.
-    Info,
+    Info(Connection),
     /// List the console's sites.
-    Sites,
+    Sites(Connection),
     /// Write every configuration object of a site to a directory of YAML files.
-    Export(export::ExportArgs),
+    Export {
+        #[command(flatten)]
+        connection: Connection,
+        #[command(flatten)]
+        args: export::ExportArgs,
+    },
+    /// Turn an export into custom resources that adopt the console's objects.
+    Import(import::ImportArgs),
 }
 
 impl Connection {
@@ -89,20 +97,19 @@ async fn main() -> Result<()> {
         .with_writer(std::io::stderr)
         .init();
 
-    let cli = Cli::parse();
-    let client = cli.connection.client()?;
-    match cli.command {
-        Command::Info => {
-            let info = client.info().await?;
+    match Cli::parse().command {
+        Command::Info(connection) => {
+            let info = connection.client()?.info().await?;
             println!("network application {}", info.application_version);
             println!("api document       {}", unifi_api::SPEC_VERSION);
         }
-        Command::Sites => {
-            for site in client.sites().await? {
+        Command::Sites(connection) => {
+            for site in connection.client()?.sites().await? {
                 println!("{}\t{}\t{}", site.id, site.internal_reference, site.name);
             }
         }
-        Command::Export(args) => export::run(&client, args).await?,
+        Command::Export { connection, args } => export::run(&connection.client()?, args).await?,
+        Command::Import(args) => import::run(args)?,
     }
     Ok(())
 }

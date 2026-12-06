@@ -28,9 +28,12 @@ impl Default for ProviderConfigRef {
 
 /// What the operator may do to the external object. Crossplane semantics: `*` is everything,
 /// an empty list pauses reconciliation.
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(
+    Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq, strum::EnumString,
+)]
 pub enum ManagementPolicy {
     #[serde(rename = "*")]
+    #[strum(serialize = "*")]
     All,
     Observe,
     Create,
@@ -181,6 +184,17 @@ pub fn merge_conditions(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn policies_parse_with_their_wire_spellings() {
+        assert_eq!("*".parse(), Ok(ManagementPolicy::All));
+        assert_eq!("Observe".parse(), Ok(ManagementPolicy::Observe));
+        assert_eq!(
+            "LateInitialize".parse(),
+            Ok(ManagementPolicy::LateInitialize)
+        );
+        assert!("observe".parse::<ManagementPolicy>().is_err());
+    }
 
     #[test]
     fn default_policies_allow_everything() {

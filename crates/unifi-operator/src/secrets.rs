@@ -28,9 +28,23 @@ impl SecretValue {
         Self(Zeroizing::new(value))
     }
 
+    /// The value itself. Every caller is a deliberate hand-off to where the secret must go
+    /// (a request body, a Secret manifest the user asked for); never a log or a message.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+
     /// Moves the value out so that exactly one copy exists.
     fn into_string(mut self) -> String {
         std::mem::take(&mut *self.0)
+    }
+}
+
+/// Writes the plain value: this is how a secret reaches a Secret manifest the user asked for.
+/// Nothing else formats a [`SecretValue`]; there is deliberately no `Debug` or `Display`.
+impl serde::Serialize for SecretValue {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.expose())
     }
 }
 

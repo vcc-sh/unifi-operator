@@ -9,8 +9,10 @@
 //! - [`kinds`]: one [`reconcile::External`] implementation per API object.
 //! - [`provider`]: turns a `ProviderConfig` and its Secret into an API client.
 //! - [`secrets`]: fills `…SecretRef` fields from Secrets without storing the values.
+//! - [`import`]: turns a `unifictl export` directory into resources that adopt the console's objects.
 
 pub mod crd;
+pub mod import;
 pub mod kinds;
 pub mod provider;
 pub mod reconcile;
