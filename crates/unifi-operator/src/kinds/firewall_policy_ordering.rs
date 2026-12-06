@@ -130,3 +130,33 @@ impl External for FirewallPolicyOrdering {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An ordering that names policies on one side only still converts: the other, empty list
+    /// is written by the spec type because the API type requires it.
+    #[test]
+    fn one_sided_ordering_forms_a_body() {
+        let params: FirewallPolicyOrderingParameters = serde_json::from_value(json!({
+            "sourceFirewallZoneId": "11111111-1111-1111-1111-111111111111",
+            "destinationFirewallZoneId": "22222222-2222-2222-2222-222222222222",
+            "orderedFirewallPolicyIds": {
+                "beforeSystemDefined": ["33333333-3333-3333-3333-333333333333"]
+            }
+        }))
+        .unwrap();
+        let raw = serde_json::to_value(&params).unwrap();
+        let body: FirewallPolicyOrderingBody = serde_json::from_value(raw).unwrap();
+        assert!(
+            body.ordered_firewall_policy_ids
+                .after_system_defined
+                .is_empty()
+        );
+        assert_eq!(
+            body.ordered_firewall_policy_ids.before_system_defined.len(),
+            1
+        );
+    }
+}
