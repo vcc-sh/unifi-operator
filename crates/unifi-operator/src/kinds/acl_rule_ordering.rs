@@ -6,7 +6,7 @@ use unifi_api::{ApiResponse, types};
 
 use crate::{
     crd::managed::managed_kind,
-    reconcile::{Error, External, ExternalContext},
+    reconcile::{Deletion, Error, External, ExternalContext},
 };
 
 pub const EXTERNAL_NAME: &str = "acl-rules";
@@ -65,7 +65,8 @@ impl External for AclRuleOrdering {
         Ok(serde_json::to_value(updated)?)
     }
 
-    async fn delete(_cx: &ExternalContext, _external: &str) -> Result<(), Error> {
-        Ok(())
+    // Orderings belong to the console; nothing to remove.
+    async fn delete(_cx: &ExternalContext, _external: &str) -> Result<Deletion, Error> {
+        Ok(Deletion::AlreadyGone)
     }
 }

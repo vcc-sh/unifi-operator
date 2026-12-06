@@ -169,7 +169,7 @@ macro_rules! crud_external {
             async fn delete(
                 cx: &$crate::reconcile::ExternalContext,
                 external: &str,
-            ) -> Result<(), $crate::reconcile::Error> {
+            ) -> Result<$crate::reconcile::Deletion, $crate::reconcile::Error> {
                 use ::unifi_api::ApiResponse;
                 let id = $crate::reconcile::uuid(external)?;
                 match cx
@@ -182,8 +182,8 @@ macro_rules! crud_external {
                     .api()
                     .await
                 {
-                    Ok(()) => Ok(()),
-                    Err(e) if e.is_not_found() => Ok(()),
+                    Ok(()) => Ok($crate::reconcile::Deletion::Deleted),
+                    Err(e) if e.is_not_found() => Ok($crate::reconcile::Deletion::AlreadyGone),
                     Err(e) => Err(e.into()),
                 }
             }
