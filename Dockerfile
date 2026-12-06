@@ -3,6 +3,6 @@
 FROM gcr.io/distroless/cc-debian12:nonroot
 COPY dist/unifi-operator /usr/local/bin/unifi-operator
 COPY dist/unifictl /usr/local/bin/unifictl
-USER nonroot
+USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/unifi-operator"]
 CMD ["run"]

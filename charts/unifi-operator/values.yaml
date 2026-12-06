@@ -27,8 +27,12 @@ serviceAccount:
   create: true
   name: ""
 
+# The image runs as distroless' `nonroot` user (uid 65532). The uid is stated here as a number
+# because the kubelet cannot verify `runAsNonRoot` against a user known only by name.
 podSecurityContext:
   runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
   seccompProfile:
     type: RuntimeDefault
 
