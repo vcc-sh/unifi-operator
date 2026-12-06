@@ -676,7 +676,9 @@ spec:
         description: Auto-generated derived type for WifiBroadcastSpec via `CustomResource`
         properties:
           spec:
-            description: A WiFi network (SSID) and its security configuration. Passphrases in forProvider are stored in the resource as given; status redacts them.
+            description: |-
+              A WiFi network (SSID) and its security configuration. Passphrases come from Secrets through
+              `passphraseSecretRef`; status redacts them.
             properties:
               deletionPolicy:
                 default: Orphan
@@ -1132,6 +1134,20 @@ spec:
                       passphrase:
                         description: '`SpecIntegrationWifiWpa2PersonalSecurityConfigurationDetailDtoPassphrase`'
                         x-kubernetes-preserve-unknown-fields: true
+                      passphraseSecretRef:
+                        description: A key in a Secret in the same namespace.
+                        nullable: true
+                        properties:
+                          key:
+                            description: Key in the Secret's data.
+                            type: string
+                          name:
+                            description: metadata.name of the Secret.
+                            type: string
+                        required:
+                        - key
+                        - name
+                        type: object
                       pmfMode:
                         description: Protected Management Frames mode. If null, then it is disabled. This feature is not available for IoT configuration.
                         enum:
@@ -1174,10 +1190,24 @@ spec:
                                   type: string
                               type: object
                             passphrase:
+                              nullable: true
                               type: string
+                            passphraseSecretRef:
+                              description: A key in a Secret in the same namespace.
+                              nullable: true
+                              properties:
+                                key:
+                                  description: Key in the Secret's data.
+                                  type: string
+                                name:
+                                  description: metadata.name of the Secret.
+                                  type: string
+                              required:
+                              - key
+                              - name
+                              type: object
                           required:
                           - network
-                          - passphrase
                           type: object
                         type: array
                       radiusConfiguration:

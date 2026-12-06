@@ -8,8 +8,8 @@ rules:
   - apiGroups: [unifi.homelab.dev]
     resources: ["*"]
     verbs: [get, list, watch, patch, update]
-  # API keys referenced by ProviderConfigs: the operator reads only the Secret a ProviderConfig
-  # names, in that ProviderConfig's namespace.
+  # API keys referenced by ProviderConfigs and passphrases referenced by `…SecretRef` fields: the
+  # operator reads only the Secrets a resource names, in that resource's namespace.
   - apiGroups: [""]
     resources: [secrets]
     verbs: [get]

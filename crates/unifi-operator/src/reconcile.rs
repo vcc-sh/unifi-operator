@@ -21,7 +21,7 @@ use kube::{
     },
 };
 use parking_lot::Mutex;
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
@@ -35,6 +35,7 @@ use crate::{
     kinds::KubeResolver,
     provider::Providers,
     refs::{RefKind, diff, resolve_refs},
+    secrets::{KubeSecretResolver, Sensitive, resolve_secret_refs},
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -49,6 +50,8 @@ pub enum Error {
     Invalid(String),
     #[error("{kind} {name:?} not found or has no external name yet")]
     UnresolvedRef { kind: RefKind, name: String },
+    #[error("Secret {name:?} not found or has no key {key:?}")]
+    UnresolvedSecret { name: String, key: String },
     #[error("serialization: {0}")]
     Serde(#[from] serde_json::Error),
     #[error("finalizer: {0}")]
@@ -245,17 +248,22 @@ async fn apply<K: External>(api: &Api<K>, obj: &K, ctx: &Context) -> Result<Acti
         .context(&ctx.kube, &namespace, &obj.provider_config_ref().name)
         .await?;
 
-    // Desired state: forProvider with references resolved, validated through the API type.
-    let mut desired = serde_json::to_value(obj.params())?;
-    resolve_refs(
-        &mut desired,
-        &KubeResolver::new(ctx.kube.clone(), &namespace),
+    // Desired state: forProvider with references and secrets resolved, validated through the
+    // API type. Guarded from the moment it holds secrets.
+    let mut raw = serde_json::to_value(obj.params())?;
+    resolve_refs(&mut raw, &KubeResolver::new(ctx.kube.clone(), &namespace)).await?;
+    resolve_secret_refs(
+        &mut raw,
+        &KubeSecretResolver::new(ctx.kube.clone(), &namespace),
     )
     .await?;
-    let body: K::Body = serde_json::from_value(desired).map_err(|e| {
+    let raw = Sensitive::new(raw);
+    let body = K::Body::deserialize(&*raw).map_err(|e| {
         Error::Invalid(format!("forProvider does not form a valid API object: {e}"))
     })?;
-    let desired = serde_json::to_value(&body)?;
+    let desired = Sensitive::new(serde_json::to_value(&body)?);
+    // The generated type cannot zeroize; at least it does not outlive this statement.
+    drop(body);
 
     let mut external = obj
         .external_name()
@@ -285,7 +293,7 @@ async fn apply<K: External>(api: &Api<K>, obj: &K, ctx: &Context) -> Result<Acti
         K::SUPPORTS_CREATE,
     )? {
         Step::Create => {
-            let created = K::create(&cx, desired.clone()).await?;
+            let created = K::create(&cx, desired.to_value()).await?;
             let id = K::external_name_of(&created).ok_or_else(|| {
                 Error::Invalid("console returned a created object without an id".into())
             })?;
@@ -309,7 +317,7 @@ async fn apply<K: External>(api: &Api<K>, obj: &K, ctx: &Context) -> Result<Acti
             conditions.push(in_sync());
         }
         Step::Update { id, drift } => {
-            let updated = K::update(&cx, &id, desired.clone()).await?;
+            let updated = K::update(&cx, &id, desired.to_value()).await?;
             info!(kind = K::kind(&()).as_ref(), name, external = %id, fields = ?drift, "updated");
             let remaining = diff(&desired, &updated);
             conditions.push(ready());
