@@ -155,7 +155,9 @@ backs off exponentially from 5 s to 10 min per object.
 `unifictl export` writes the console's objects as YAML, one file each. `unifictl import` turns
 an export into custom resources with `external-name` set and `managementPolicies: ["Observe"]`,
 so the first apply changes nothing. Ids of other exported objects become `…Ref` fields naming
-those resources; ids of objects not imported (system-defined zones, say) stay ids. Secret-valued
+those resources; ids of objects not imported stay ids. Console-made objects are left out except
+for the kinds named by `--include-system`, the built-in firewall zones by default, so that the
+zones every policy points at are resources too and get referenced by name. Secret-valued
 fields become `…SecretRef`s into one Secret, written separately and only on request. Widening the policies
 to `["Observe", "Update"]` per object lets the controller take over gradually, with the diff
 visible in `status` before it is applied.

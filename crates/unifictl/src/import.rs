@@ -20,7 +20,7 @@ use serde::Serialize;
 use tracing::{debug, info, warn};
 use unifi_operator::{
     crd::{ManagementPolicies, ManagementPolicy},
-    import::{self, Imported, Options, SecretData},
+    import::{self, Imported, Kind, Options, SecretData},
 };
 
 #[derive(Args)]
@@ -41,9 +41,16 @@ pub struct ImportArgs {
     /// `Delete`, `LateInitialize`.
     #[arg(long, value_delimiter = ',', default_value = "Observe", value_parser = ManagementPolicy::from_str)]
     management_policies: Vec<ManagementPolicy>,
-    /// Also import objects the console made itself (system-defined and derived).
-    #[arg(long)]
-    include_system: bool,
+    /// Kinds whose console-made objects (system-defined and derived) are imported as well,
+    /// comma-separated. The built-in firewall zones by default, so that policies and orderings
+    /// reference them by name; add `firewall-policy` for the console's own policies.
+    #[arg(
+        long,
+        value_enum,
+        value_delimiter = ',',
+        default_value = "firewall-zone"
+    )]
+    include_system: Vec<Kind>,
     /// Name of the Secret every `…SecretRef` points at.
     #[arg(long, default_value = "unifi-wifi")]
     secret_name: String,
@@ -59,7 +66,7 @@ pub fn run(args: ImportArgs) -> Result<()> {
         namespace: args.namespace.clone(),
         provider_config: args.provider_config.clone(),
         policies: ManagementPolicies(args.management_policies.clone()),
-        include_system: args.include_system,
+        include_system: args.include_system.iter().copied().collect(),
         secret_name: args.secret_name.clone(),
     };
     let import = import::import(&site_dir, &options)?;

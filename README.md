@@ -41,6 +41,7 @@ unifictl info --insecure                             # --insecure: factory self-
 unifictl sites --insecure
 unifictl export --insecure --out ./export
 unifictl import ./export --namespace unifi --out ./manifests   # Observe-only resources adopting by id
+                                                                # + the built-in zones (--include-system)
 ```
 
 `export` writes one YAML file per network, WiFi broadcast, firewall zone and policy, firewall
