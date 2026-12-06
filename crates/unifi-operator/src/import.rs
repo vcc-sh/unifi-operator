@@ -603,7 +603,8 @@ mod tests {
             zone["spec"]["forProvider"]["networkRefs"],
             json!([{"name": "lan"}])
         );
-        assert!(zone["spec"]["forProvider"].get("networkIds").is_none());
+        // Emptied by referencify, written anyway: the API type requires the list.
+        assert_eq!(zone["spec"]["forProvider"]["networkIds"], json!([]));
         let zone_file = import
             .resources
             .iter()
@@ -649,8 +650,9 @@ mod tests {
             json!([{"name": "allow-dns"}]),
             "{ids}"
         );
-        // The spec type drops the emptied id list; the resolver rebuilds it from the refs.
-        assert!(ids.get("beforeSystemDefined").is_none(), "{ids}");
+        // Both lists are written even when emptied: the API type requires them.
+        assert_eq!(ids["beforeSystemDefined"], json!([]), "{ids}");
+        assert_eq!(ids["afterSystemDefined"], json!([]), "{ids}");
         assert!(fp.get("sourceFirewallZoneName").is_none(), "{fp}");
     }
 
