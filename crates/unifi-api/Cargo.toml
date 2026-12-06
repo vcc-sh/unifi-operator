@@ -23,6 +23,7 @@ bytes             = "1"
 chrono            = { version = "0.4", default-features = false, features = ["serde"] }
 expunge           = { version = "0.3", features = ["zeroize"] }
 futures.workspace = true
+httpdate          = "1"
 progenitor-client = "0.17"
 regress           = "0.12"
 schemars          = { version = "1", features = ["chrono04", "uuid1"], optional = true }

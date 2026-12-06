@@ -562,15 +562,30 @@ pub fn error_policy<K: External>(obj: Arc<K>, err: &Error, ctx: Arc<Context>) ->
         *n = n.saturating_add(1);
         *n
     };
-    let delay = backoff(attempts);
+    let delay = retry_delay(err, attempts);
     warn!(kind = K::kind(&()).as_ref(), name = obj.name_any(), attempts, error = %err, retry_in_s = delay.as_secs(), "reconcile failed");
     Action::requeue(delay)
+}
+
+/// Longest wait between attempts, whether backed off or asked for by the console.
+const MAX_RETRY: Duration = Duration::from_secs(600);
+
+/// Delay before the next attempt. When the console answered 429 with a `Retry-After`, that is
+/// the wait (at least a second, at most [`MAX_RETRY`]); otherwise exponential backoff.
+fn retry_delay(err: &Error, attempts: u32) -> Duration {
+    match err {
+        Error::Api(e) if e.is_rate_limited() => e
+            .retry_after()
+            .map(|asked| asked.clamp(Duration::from_secs(1), MAX_RETRY))
+            .unwrap_or_else(|| backoff(attempts)),
+        _ => backoff(attempts),
+    }
 }
 
 /// Delay before retry number `attempt` (counted from 1).
 fn backoff(attempt: u32) -> Duration {
     let doublings = attempt.saturating_sub(1).min(7);
-    Duration::from_secs(5u64.saturating_mul(1u64 << doublings).min(600))
+    Duration::from_secs(5u64.saturating_mul(1u64 << doublings)).min(MAX_RETRY)
 }
 
 /// The `poll-interval` annotation when it parses, otherwise the operator's default.
@@ -864,6 +879,33 @@ mod tests {
         ))))
         .unwrap_err();
         assert!(matches!(err, Error::Provider(_)), "{err}");
+    }
+
+    #[test]
+    fn rate_limit_waits_as_long_as_the_console_asked() {
+        let limited = |retry_after| {
+            Error::Api(unifi_api::Error::Unexpected {
+                status: unifi_api::StatusCode::TOO_MANY_REQUESTS,
+                body: String::new(),
+                retry_after,
+            })
+        };
+        assert_eq!(
+            retry_delay(&limited(Some(Duration::from_secs(42))), 1),
+            Duration::from_secs(42)
+        );
+        assert_eq!(
+            retry_delay(&limited(Some(Duration::ZERO)), 1),
+            Duration::from_secs(1)
+        );
+        assert_eq!(
+            retry_delay(&limited(Some(Duration::from_secs(3600))), 1),
+            MAX_RETRY
+        );
+        assert_eq!(retry_delay(&limited(None), 3), backoff(3));
+        assert_eq!(retry_delay(&Error::Provider("down".into()), 3), backoff(3));
+        assert_eq!(backoff(1), Duration::from_secs(5));
+        assert_eq!(backoff(20), MAX_RETRY);
     }
 
     #[test]
