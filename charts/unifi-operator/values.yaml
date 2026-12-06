@@ -19,6 +19,9 @@ logging:
 
 replicaCount: 1
 
+# Annotations on the operator pod, for example a log collector's opt-in marker.
+podAnnotations: {}
+
 resources:
   requests:
     cpu: 20m
