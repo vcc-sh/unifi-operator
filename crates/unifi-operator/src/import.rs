@@ -321,10 +321,9 @@ fn convert<K: External>(
     if let Some(name) = &options.provider_config {
         spec.insert("providerConfigRef".into(), json!({ "name": name }));
     }
-    spec.insert(
-        "forProvider".into(),
-        serde_json::to_value(&params).map_err(invalid)?,
-    );
+    let mut for_provider = serde_json::to_value(&params).map_err(invalid)?;
+    omit_empty_referenced_lists(&mut for_provider);
+    spec.insert("forProvider".into(), for_provider);
     let mut metadata = Map::new();
     metadata.insert("name".into(), json!(object.stem));
     if let Some(ns) = &options.namespace {
@@ -418,6 +417,29 @@ fn referencify(value: &mut Value, index: &BTreeMap<(RefKind, Uuid), String>) {
             map.values_mut().for_each(|v| referencify(v, index));
         }
         Value::Array(items) => items.iter_mut().for_each(|v| referencify(v, index)),
+        _ => {}
+    }
+}
+
+/// Drops the empty id lists a `…Refs` field feeds (`networkIds: []`, an ordering's emptied
+/// `afterSystemDefined`). The spec type always serializes them because the API body needs them,
+/// but the CRD defaults them, so a manifest reads better without.
+fn omit_empty_referenced_lists(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            map.retain(|key, field| {
+                let Value::Array(items) = field else {
+                    return true;
+                };
+                if !items.is_empty() {
+                    return true;
+                }
+                let base = key.strip_suffix("Ids").unwrap_or(key);
+                kind_for(&format!("{base}Refs")).is_none()
+            });
+            map.values_mut().for_each(omit_empty_referenced_lists);
+        }
+        Value::Array(items) => items.iter_mut().for_each(omit_empty_referenced_lists),
         _ => {}
     }
 }
@@ -624,8 +646,11 @@ mod tests {
             zone["spec"]["forProvider"]["networkRefs"],
             json!([{"name": "lan"}])
         );
-        // Emptied by referencify, written anyway: the API type requires the list.
-        assert_eq!(zone["spec"]["forProvider"]["networkIds"], json!([]));
+        // Emptied by referencify and omitted: the CRD defaults it.
+        assert!(
+            zone["spec"]["forProvider"].get("networkIds").is_none(),
+            "{zone}"
+        );
         let zone_file = import
             .resources
             .iter()
@@ -719,9 +744,9 @@ mod tests {
             json!([{"name": "allow-dns"}]),
             "{ids}"
         );
-        // Both lists are written even when emptied: the API type requires them.
-        assert_eq!(ids["beforeSystemDefined"], json!([]), "{ids}");
-        assert_eq!(ids["afterSystemDefined"], json!([]), "{ids}");
+        // Both lists emptied and omitted: the CRD defaults them.
+        assert!(ids.get("beforeSystemDefined").is_none(), "{ids}");
+        assert!(ids.get("afterSystemDefined").is_none(), "{ids}");
         assert!(fp.get("sourceFirewallZoneName").is_none(), "{fp}");
     }
 
