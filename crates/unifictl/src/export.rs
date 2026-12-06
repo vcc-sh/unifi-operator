@@ -222,7 +222,23 @@ impl SiteExporter<'_> {
         })
         .await
         .context("list firewall policies")?;
-        w.write_collection(self.dir.join("firewall/policies"), to_values(&policies)?)?;
+        // Several policies may share a name (one "Block Internet Out" per zone pair, say); the
+        // zone pair tells them apart better than an id does.
+        let zone = |policy: &Value, side: &str| -> Option<String> {
+            let id: Uuid = policy.get(side)?.get("zoneId")?.as_str()?.parse().ok()?;
+            zone_names.get(&id).cloned()
+        };
+        w.write_collection_by(
+            self.dir.join("firewall/policies"),
+            to_values(&policies)?,
+            |p| {
+                Some(format!(
+                    "{}-{}",
+                    zone(p, "source")?,
+                    zone(p, "destination")?
+                ))
+            },
+        )?;
 
         // Order is per (source zone, destination zone) pair. Ask for every pair; the console
         // answers an empty list for pairs without policies.
@@ -536,21 +552,43 @@ impl Writer {
 
     /// One file per object, named after the object; duplicates get the id appended.
     fn write_collection(&mut self, dir: PathBuf, objects: Vec<Value>) -> Result<()> {
-        let mut seen: BTreeMap<String, usize> = BTreeMap::new();
-        for o in &objects {
-            *seen.entry(stem_of(o)).or_default() += 1;
+        self.write_collection_by(dir, objects, |_| None)
+    }
+
+    /// Like [`Self::write_collection`], but objects sharing a name are told apart by what
+    /// `qualify` returns for them, and by id only when that is not distinct either.
+    fn write_collection_by(
+        &mut self,
+        dir: PathBuf,
+        objects: Vec<Value>,
+        qualify: impl Fn(&Value) -> Option<String>,
+    ) -> Result<()> {
+        fn counts(names: &[String]) -> BTreeMap<&str, usize> {
+            let mut seen = BTreeMap::new();
+            for n in names {
+                *seen.entry(n.as_str()).or_default() += 1;
+            }
+            seen
         }
+        let stems: Vec<String> = objects.iter().map(stem_of).collect();
+        let by_stem = counts(&stems);
+        let qualified: Vec<String> = objects
+            .iter()
+            .zip(&stems)
+            .map(|(o, stem)| match qualify(o) {
+                Some(q) if by_stem[stem.as_str()] > 1 => format!("{stem}--{}", slug(&q)),
+                _ => stem.clone(),
+            })
+            .collect();
+        let by_qualified = counts(&qualified);
         let named = objects
             .into_iter()
-            .map(|o| {
-                let stem = stem_of(&o);
-                let name = if seen[&stem] > 1 {
-                    match o.get("id").and_then(Value::as_str) {
-                        Some(id) => format!("{stem}--{id}"),
-                        None => stem,
-                    }
-                } else {
-                    stem
+            .zip(&qualified)
+            .zip(&stems)
+            .map(|((o, name), stem)| {
+                let name = match o.get("id").and_then(Value::as_str) {
+                    Some(id) if by_qualified[name.as_str()] > 1 => format!("{stem}--{id}"),
+                    _ => name.clone(),
                 };
                 (name, o)
             })
@@ -629,6 +667,14 @@ mod tests {
     #[test]
     fn collection_disambiguates_duplicate_names() {
         let dir = std::env::temp_dir().join(format!("unifictl-test-{}", Uuid::new_v4()));
+        let names_in = |sub: &str| {
+            let mut names: Vec<_> = fs::read_dir(dir.join(sub))
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
         let mut w = Writer::new(&dir, true);
         w.write_collection(
             PathBuf::from("x"),
@@ -639,17 +685,39 @@ mod tests {
             ],
         )
         .unwrap();
-        let mut names: Vec<_> = fs::read_dir(dir.join("x"))
-            .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .collect();
-        names.sort();
-        assert_eq!(names, ["other.yaml", "same--1.yaml", "same--2.yaml"]);
+        assert_eq!(
+            names_in("x"),
+            ["other.yaml", "same--1.yaml", "same--2.yaml"]
+        );
         assert_eq!(w.redacted, 1);
         assert!(
             fs::read_to_string(dir.join("x/same--1.yaml"))
                 .unwrap()
                 .contains(redact::REDACTED)
+        );
+
+        // A qualifier wins over the id; the id is still the fallback when it collides too.
+        w.write_collection_by(
+            PathBuf::from("y"),
+            vec![
+                json!({"id": "1", "name": "same", "pair": "Internal External"}),
+                json!({"id": "2", "name": "same", "pair": "VPN External"}),
+                json!({"id": "3", "name": "twice", "pair": "a"}),
+                json!({"id": "4", "name": "twice", "pair": "a"}),
+                json!({"id": "5", "name": "other", "pair": "a"}),
+            ],
+            |o| o.get("pair")?.as_str().map(str::to_owned),
+        )
+        .unwrap();
+        assert_eq!(
+            names_in("y"),
+            [
+                "other.yaml",
+                "same--internal-external.yaml",
+                "same--vpn-external.yaml",
+                "twice--3.yaml",
+                "twice--4.yaml",
+            ]
         );
 
         // A stale file is pruned, written ones stay.
