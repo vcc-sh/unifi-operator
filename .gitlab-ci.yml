@@ -1,7 +1,9 @@
 include:
   - project: stphnsmpsn/ci-templates
     ref: master
-    file: .gitlab-rust.yml
+    file:
+      - .gitlab-rust.yml
+      - .gitlab-docker.yml
 
 stages:
   - check
@@ -9,11 +11,48 @@ stages:
   - test
   - release
 
+variables:
+  # build::rust fills dist/<triple>/ with release binaries for every TARGET; the image jobs copy
+  # them in (see Dockerfile) rather than compiling inside buildah.
+  RUST_BUILD_PROFILE: release
+
 workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_COMMIT_TAG =~ /^unifictl-v/
+
+build::rust:
+  parallel:
+    matrix:
+      - TARGET: [x86_64-unknown-linux-gnu.2.17, aarch64-unknown-linux-gnu.2.17]
+
+# The chart's CRD manifest is generated from the operator binary and committed so the chart is
+# reviewable; this fails when the two drift (fix with `scripts/check-crds.sh --write`).
+check::crds:
+  stage: check
+  needs: [ ]
+  image: "${REGISTRY}/stphnsmpsn/ci-templates/rust-checker:latest@${RUST_CHECKER_IMAGE_SHA}"
+  script:
+    - scripts/check-crds.sh
+
+check::helm:
+  stage: check
+  needs: [ ]
+  image: alpine/helm:3.19.0
+  script:
+    - helm lint charts/unifi-operator
+    - helm template unifi-operator charts/unifi-operator > /dev/null
+
+# Operator image: multi-arch manifest <registry>/homelab/unifi-operator:<short sha>, plus
+# `latest` from the default branch.
+build::docker:
+  extends: .docker::build
+  needs: [build::rust]
+
+release::docker:
+  extends: .docker::release
+  needs: [build::docker]
 
 # Jobs from the template: check::rust::{clippy,fmt,fmt-crate-granularity,audit,udeps},
 # build::rust, test::rust. Formatting is checked with imports_granularity=crate; locally use

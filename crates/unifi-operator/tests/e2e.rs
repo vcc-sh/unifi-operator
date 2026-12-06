@@ -1,0 +1,254 @@
+//! End to end against a real API server and a mocked console.
+//!
+//! Needs a cluster: set `UNIFI_OPERATOR_E2E_KUBECONFIG` to a kubeconfig (a throwaway k3s in
+//! Docker works). Without it the test passes trivially so `cargo test` stays green offline.
+//!
+//! Flow: install the CRDs, create a ProviderConfig + Secret pointing at wiremock, create a
+//! FirewallZone with `managementPolicies: [Observe]` and no external name, reconcile, and
+//! check that it adopted the console's zone by name and reported drift without writing. Then
+//! allow `Update`, reconcile again, and check the PUT happened and drift cleared.
+
+use std::{sync::Arc, time::Duration};
+
+use k8s_openapi::{
+    api::core::v1::{Namespace, Secret},
+    apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition,
+};
+use kube::{
+    Api, Client, ResourceExt,
+    api::{DeleteParams, Patch, PatchParams, PostParams},
+    config::{KubeConfigOptions, Kubeconfig},
+};
+use serde_json::json;
+use unifi_operator::{
+    crd::{ManagementPolicy, condition},
+    kinds::{self, FirewallZone},
+    reconcile::{Context, reconcile},
+};
+use wiremock::{
+    Mock, MockServer, ResponseTemplate,
+    matchers::{header, method, path, query_param},
+};
+
+const SITE: &str = "7a1f8a2e-5a5f-4a53-9e1a-0c5d2a1b3c4d";
+const ZONE: &str = "11111111-2222-3333-4444-555555555555";
+const NET_A: &str = "aaaaaaaa-0000-0000-0000-000000000001";
+const NET_B: &str = "aaaaaaaa-0000-0000-0000-000000000002";
+
+async fn cluster() -> Option<Client> {
+    let path = std::env::var("UNIFI_OPERATOR_E2E_KUBECONFIG").ok()?;
+    let kubeconfig = Kubeconfig::read_from(path).expect("read kubeconfig");
+    let config = kube::Config::from_custom_kubeconfig(kubeconfig, &KubeConfigOptions::default())
+        .await
+        .expect("kube config");
+    Some(Client::try_from(config).expect("kube client"))
+}
+
+fn zone_json(network_ids: &[&str]) -> serde_json::Value {
+    json!({
+        "id": ZONE,
+        "name": "IoT",
+        "networkIds": network_ids,
+        "metadata": { "origin": "USER_DEFINED" }
+    })
+}
+
+fn page(data: Vec<serde_json::Value>) -> serde_json::Value {
+    json!({ "offset": 0, "limit": 200, "count": data.len(), "totalCount": data.len(), "data": data })
+}
+
+async fn console() -> MockServer {
+    let server = MockServer::start().await;
+    let p = |s: &str| format!("/proxy/network/integration/v1{s}");
+    Mock::given(method("GET"))
+        .and(path(p("/info")))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"applicationVersion": "10.1.0"})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(p("/sites")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(page(vec![
+            json!({"id": SITE, "internalReference": "default", "name": "Home"}),
+        ])))
+        .mount(&server)
+        .await;
+    // Console state: the zone exists with one network; desired state has two.
+    Mock::given(method("GET"))
+        .and(path(p(&format!("/sites/{SITE}/firewall/zones"))))
+        .and(query_param("offset", "0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(page(vec![zone_json(&[NET_A])])))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(p(&format!("/sites/{SITE}/firewall/zones/{ZONE}"))))
+        .and(header("x-api-key", "e2e-key"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(zone_json(&[NET_A])))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path(p(&format!("/sites/{SITE}/firewall/zones/{ZONE}"))))
+        .respond_with(ResponseTemplate::new(200).set_body_json(zone_json(&[NET_A, NET_B])))
+        .expect(1)
+        .named("update zone")
+        .mount(&server)
+        .await;
+    server
+}
+
+#[tokio::test]
+async fn observe_then_update_a_firewall_zone() {
+    let Some(kube) = cluster().await else {
+        eprintln!("skipping: UNIFI_OPERATOR_E2E_KUBECONFIG not set");
+        return;
+    };
+    let console = console().await;
+    let ssa = PatchParams::apply("e2e").force();
+
+    let crds: Api<CustomResourceDefinition> = Api::all(kube.clone());
+    for crd in kinds::crds() {
+        crds.patch(&crd.name_any(), &ssa, &Patch::Apply(&crd))
+            .await
+            .expect("install crd");
+    }
+    // Established CRDs take a moment to serve.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+
+    let ns = format!("e2e-{}", &uuid::Uuid::new_v4().to_string()[..8]);
+    let namespaces: Api<Namespace> = Api::all(kube.clone());
+    namespaces
+        .create(
+            &PostParams::default(),
+            &serde_json::from_value(json!({"metadata": {"name": ns}})).unwrap(),
+        )
+        .await
+        .expect("namespace");
+
+    let secrets: Api<Secret> = Api::namespaced(kube.clone(), &ns);
+    secrets
+        .create(
+            &PostParams::default(),
+            &serde_json::from_value(
+                json!({"metadata": {"name": "console"}, "stringData": {"api-key": "e2e-key"}}),
+            )
+            .unwrap(),
+        )
+        .await
+        .expect("secret");
+
+    let providers: Api<unifi_operator::crd::ProviderConfig> = Api::namespaced(kube.clone(), &ns);
+    providers
+        .create(
+            &PostParams::default(),
+            &serde_json::from_value(json!({
+                "apiVersion": "unifi.homelab.dev/v1alpha1", "kind": "ProviderConfig",
+                "metadata": {"name": "default"},
+                "spec": {"console": console.uri(), "apiKeySecretRef": {"name": "console"}}
+            }))
+            .unwrap(),
+        )
+        .await
+        .expect("provider config");
+
+    let zones: Api<FirewallZone> = Api::namespaced(kube.clone(), &ns);
+    zones
+        .create(
+            &PostParams::default(),
+            &serde_json::from_value(json!({
+                "apiVersion": "unifi.homelab.dev/v1alpha1", "kind": "FirewallZone",
+                "metadata": {"name": "iot"},
+                "spec": {
+                    "managementPolicies": ["Observe"],
+                    "forProvider": {"name": "IoT", "networkIds": [NET_A, NET_B]}
+                }
+            }))
+            .unwrap(),
+        )
+        .await
+        .expect("create FirewallZone (schema accepted)");
+
+    let ctx = Arc::new(Context::new(kube.clone(), Duration::from_secs(300)));
+    let run = |ctx: Arc<Context>, passes: usize| {
+        let zones = zones.clone();
+        async move {
+            for _ in 0..passes {
+                let obj = zones.get("iot").await.unwrap();
+                reconcile::<FirewallZone>(Arc::new(obj), ctx.clone())
+                    .await
+                    .expect("reconcile");
+            }
+            zones.get("iot").await.unwrap()
+        }
+    };
+
+    // First pass adds the finalizer, second reconciles.
+    let observed = run(ctx.clone(), 2).await;
+    let status = observed.status.clone().expect("status written");
+    let cond = |t: &str| {
+        status
+            .conditions
+            .iter()
+            .find(|c| c.type_ == t)
+            .cloned()
+            .unwrap_or_else(|| panic!("no {t} condition"))
+    };
+    assert_eq!(
+        status.external_name.as_deref(),
+        Some(ZONE),
+        "adopted by name"
+    );
+    assert!(
+        cond(condition::SYNCED).is_true(),
+        "{:?}",
+        cond(condition::SYNCED)
+    );
+    assert!(cond(condition::READY).is_true());
+    let up_to_date = cond(condition::UP_TO_DATE);
+    assert!(!up_to_date.is_true());
+    assert_eq!(up_to_date.reason, condition::UPDATE_NOT_ALLOWED);
+    assert!(
+        up_to_date.message.contains("networkIds"),
+        "{}",
+        up_to_date.message
+    );
+    assert_eq!(status.at_provider.unwrap().0["name"], "IoT");
+    assert!(
+        observed
+            .finalizers()
+            .iter()
+            .any(|f| f == unifi_operator::FINALIZER)
+    );
+
+    // Allow updates: the operator PUTs the desired zone and drift clears.
+    zones
+        .patch(
+            "iot",
+            &PatchParams::default(),
+            &Patch::Merge(json!({"spec": {"managementPolicies": [ManagementPolicy::Observe, ManagementPolicy::Update]}})),
+        )
+        .await
+        .unwrap();
+    // One pass: the mock console keeps answering the old state, so a second pass would PUT again.
+    let updated = run(ctx.clone(), 1).await;
+    let status = updated.status.clone().unwrap();
+    let up_to_date = status
+        .conditions
+        .iter()
+        .find(|c| c.type_ == condition::UP_TO_DATE)
+        .unwrap();
+    assert!(up_to_date.is_true(), "{up_to_date:?}");
+    console.verify().await;
+
+    // Deleting with the default Orphan policy removes the finalizer without a console DELETE.
+    zones.delete("iot", &DeleteParams::default()).await.unwrap();
+    let obj = zones.get("iot").await.unwrap();
+    reconcile::<FirewallZone>(Arc::new(obj), ctx.clone())
+        .await
+        .expect("cleanup");
+    assert!(
+        zones.get_opt("iot").await.unwrap().is_none(),
+        "finalizer released"
+    );
+    namespaces.delete(&ns, &DeleteParams::default()).await.ok();
+}

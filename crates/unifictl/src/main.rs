@@ -7,7 +7,6 @@ use clap::{Args, Parser, Subcommand};
 use unifi_api::Client;
 
 mod export;
-mod redact;
 
 #[derive(Parser)]
 #[command(version, about, propagate_version = true)]

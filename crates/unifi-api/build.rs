@@ -16,6 +16,13 @@
 //! 4. Numeric fields whose `default`, `example` or `enum` values are quoted strings are coerced.
 //! 5. Schema names containing spaces or punctuation (`"Create or update Network"`) are rewritten
 //!    to identifiers so the generated Rust names are predictable.
+//! 6. For each writable object (networks, WiFi broadcasts, firewall zones, policies and their
+//!    ordering, DNS policies, ACL rules, traffic matching lists) a second copy of the
+//!    create/update schema tree is added under a `Spec` prefix. In the copy, every field that
+//!    holds the id of another writable object (`networkIds`, `zoneId`, `trafficMatchingListId`,
+//!    `orderedFirewallPolicyIds`, …) becomes optional and gains a sibling `…Ref`/`…Refs` field
+//!    naming a Kubernetes resource instead. These `Spec*` types are what the operator's custom
+//!    resources carry; the operator resolves the references and converts to the API type.
 
 use std::{collections::BTreeMap, env, fs, path::Path};
 
@@ -42,10 +49,36 @@ fn main() {
     let generator = Generator::build(&settings, &spec).expect("build generator");
     let tokens = generator.generate_sdk().into_stream();
     let ast = syn::parse2(tokens).expect("generated code parses");
-    let content = prettyplease::unparse(&ast);
+    let content = add_schema_derive(&prettyplease::unparse(&ast));
 
     let out = Path::new(&env::var("OUT_DIR").unwrap()).join("codegen.rs");
     fs::write(out, content).expect("write generated client");
+}
+
+/// Give every generated type a `schemars::JsonSchema` derive behind the `schemars` feature, so
+/// the types can sit inside Kubernetes custom resource schemas. progenitor 0.17 offers no hook
+/// for extra derives, hence the textual rewrite of its fixed derive list.
+fn add_schema_derive(code: &str) -> String {
+    const ATTR: &str = "#[cfg_attr(feature = \"schemars\", derive(::schemars::JsonSchema))]\n";
+    let mut out = String::with_capacity(code.len() + code.len() / 20);
+    let mut lines = code.split_inclusive('\n').peekable();
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim_start();
+        // Every generated data type carries a derive list that starts with a serde trait, on
+        // one line or, when long, on the next; builder and client types carry plain
+        // `Clone, Debug` and need no schema.
+        let serde_derive = trimmed.starts_with("#[derive(::serde::")
+            || (trimmed == "#[derive(\n"
+                && lines
+                    .peek()
+                    .is_some_and(|next| next.trim_start().starts_with("::serde::")));
+        if serde_derive {
+            out.push_str(&line[..line.len() - trimmed.len()]);
+            out.push_str(ATTR);
+        }
+        out.push_str(line);
+    }
+    out
 }
 
 fn normalize(doc: &mut Value) {
@@ -64,10 +97,233 @@ fn normalize(doc: &mut Value) {
         .expect("components.schemas");
     flatten_hierarchies(schemas);
     coerce_numeric_literals(schemas);
+    relax_known_deviations(schemas);
+    add_spec_schemas(schemas);
     for path in doc["paths"].as_object_mut().expect("paths").values_mut() {
         coerce_numeric_literals_in(path);
     }
     rename_schemas(doc);
+}
+
+/// Places where consoles are known to send responses the API document says are impossible.
+/// Each entry is `(schema, property)`; the property is dropped from `required` so the response
+/// decodes with the field absent. Entries are kept until the document (or the console) is fixed.
+const KNOWN_DEVIATIONS: &[(&str, &str)] = &[
+    // The WiFi broadcast list returns `"hotspotConfiguration": {}` for a broadcast with a
+    // hotspot enabled; the document requires `type` there.
+    ("IntegrationWifiHotspotConfigurationOverviewDto", "type"),
+];
+
+fn relax_known_deviations(schemas: &mut Map<String, Value>) {
+    for (schema, property) in KNOWN_DEVIATIONS {
+        let required = schemas
+            .get_mut(*schema)
+            .and_then(|s| s.get_mut("required"))
+            .and_then(Value::as_array_mut)
+            .unwrap_or_else(|| panic!("known deviation: schema {schema} has no required list"));
+        let before = required.len();
+        required.retain(|r| r.as_str() != Some(property));
+        assert_ne!(
+            before,
+            required.len(),
+            "known deviation: {schema}.{property} was not required"
+        );
+    }
+}
+
+/// Create/update schemas that get a `Spec` twin (see module docs, step 6).
+const SPEC_ROOTS: &[&str] = &[
+    "Create or update Network",
+    "Wifi broadcast create or update",
+    "Create or update firewall zone",
+    "Create or update firewall policy",
+    "IntegrationFirewallPolicyOrderingDto",
+    "Create or update DNS policy",
+    "ACL rule update",
+    "ACL rule ordering",
+    "Create or update traffic matching list",
+];
+
+/// Lower-cased fragments of an id field's name that identify a writable object kind.
+const REFERENCEABLE: &[&str] = &[
+    "network",
+    "zone",
+    "firewallpolicy",
+    "trafficmatchinglist",
+    "aclrule",
+];
+
+const SPEC_PREFIX: &str = "Spec ";
+const REFERENCE_SCHEMA: &str = "Resource reference";
+
+fn add_spec_schemas(schemas: &mut Map<String, Value>) {
+    schemas.insert(
+        REFERENCE_SCHEMA.to_string(),
+        json!({
+            "type": "object",
+            "description": "Reference to a resource of the matching kind in the same namespace.",
+            "required": ["name"],
+            "properties": { "name": { "type": "string", "description": "metadata.name of the referenced resource." } }
+        }),
+    );
+
+    // Everything reachable from the roots is copied, so the copies form a closed tree.
+    let mut reachable: Vec<String> = Vec::new();
+    let mut stack: Vec<String> = SPEC_ROOTS.iter().map(|s| s.to_string()).collect();
+    while let Some(name) = stack.pop() {
+        if reachable.contains(&name) {
+            continue;
+        }
+        let schema = schemas
+            .get(&name)
+            .unwrap_or_else(|| panic!("spec root or dependency {name:?} missing"));
+        let mut refs = Vec::new();
+        collect_refs(schema, &mut refs);
+        stack.extend(refs);
+        reachable.push(name);
+    }
+
+    let originals = schemas.clone();
+    for name in &reachable {
+        let mut copy = schemas[name].clone();
+        referencify(&mut copy, &originals, name);
+        prefix_refs(&mut copy, &reachable);
+        schemas.insert(format!("{SPEC_PREFIX}{name}"), copy);
+    }
+}
+
+fn collect_refs(node: &Value, out: &mut Vec<String>) {
+    match node {
+        Value::Object(map) => {
+            if let Some(Value::String(r)) = map.get("$ref") {
+                out.push(schema_name(r).to_string());
+            }
+            map.values().for_each(|v| collect_refs(v, out));
+        }
+        Value::Array(values) => values.iter().for_each(|v| collect_refs(v, out)),
+        _ => {}
+    }
+}
+
+/// Point `$ref`s (and discriminator mappings) at the `Spec` copies.
+fn prefix_refs(node: &mut Value, reachable: &[String]) {
+    match node {
+        Value::Object(map) => {
+            if let Some(Value::String(r)) = map.get_mut("$ref")
+                && let Some(name) = r.strip_prefix("#/components/schemas/")
+                && reachable.iter().any(|n| n == name)
+            {
+                *r = format!("#/components/schemas/{SPEC_PREFIX}{name}");
+            }
+            if let Some(Value::Object(mapping)) = map.get_mut("mapping") {
+                for v in mapping.values_mut() {
+                    if let Value::String(r) = v
+                        && let Some(name) = r.strip_prefix("#/components/schemas/")
+                        && reachable.iter().any(|n| n == name)
+                    {
+                        *r = format!("#/components/schemas/{SPEC_PREFIX}{name}");
+                    }
+                }
+            }
+            map.values_mut().for_each(|v| prefix_refs(v, reachable));
+        }
+        Value::Array(values) => values.iter_mut().for_each(|v| prefix_refs(v, reachable)),
+        _ => {}
+    }
+}
+
+/// `fooId: uuid` -> optional `fooId` + `fooRef`; `fooIds: [uuid]` -> optional `fooIds` + `fooRefs`.
+fn referencify(node: &mut Value, schemas: &Map<String, Value>, parent: &str) {
+    let Value::Object(map) = node else {
+        if let Value::Array(values) = node {
+            values
+                .iter_mut()
+                .for_each(|v| referencify(v, schemas, parent));
+        }
+        return;
+    };
+    let parent_lowered: String = parent
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    if let Some(Value::Object(props)) = map.get("properties").cloned().as_ref() {
+        let mut additions: Vec<(String, Value)> = Vec::new();
+        let mut relaxed: Vec<String> = Vec::new();
+        for (key, prop) in props {
+            let Some((base, plural)) = id_field(key, prop, schemas) else {
+                continue;
+            };
+            // The field's own name says what it references (`zoneId`), or, for the id lists
+            // of an ordering object (`afterSystemDefined: [uuid]`), the schema that holds it.
+            let lowered = base.to_ascii_lowercase();
+            let named = REFERENCEABLE.iter().any(|k| lowered.contains(k));
+            let inherited = plural
+                && !key.ends_with("Ids")
+                && REFERENCEABLE.iter().any(|k| parent_lowered.contains(k));
+            if !named && !inherited {
+                continue;
+            }
+            let reference = json!({ "$ref": format!("#/components/schemas/{REFERENCE_SCHEMA}") });
+            let (ref_key, schema) = if plural {
+                (
+                    format!("{base}Refs"),
+                    json!({
+                        "type": "array",
+                        "items": reference,
+                        "description": format!("Resources whose ids are appended to {key}.")
+                    }),
+                )
+            } else {
+                let mut r = reference;
+                r["description"] = json!(format!("Resource whose id is used as {key}."));
+                (format!("{base}Ref"), r)
+            };
+            additions.push((ref_key, schema));
+            relaxed.push(key.clone());
+        }
+        if let Some(Value::Object(props)) = map.get_mut("properties") {
+            for (k, v) in additions {
+                props.insert(k, v);
+            }
+        }
+        if let Some(Value::Array(required)) = map.get_mut("required") {
+            required.retain(|r| !relaxed.iter().any(|k| r == k));
+        }
+    }
+    map.values_mut()
+        .for_each(|v| referencify(v, schemas, parent));
+}
+
+/// `(base, is_plural)` when `key` names a uuid id field, directly or through a named array
+/// schema (`orderedFirewallPolicyIds: $ref OrderedFirewallPolicyIDs`).
+fn id_field<'a>(
+    key: &'a str,
+    prop: &Value,
+    schemas: &Map<String, Value>,
+) -> Option<(&'a str, bool)> {
+    let is_uuid = |v: &Value| v.get("format").and_then(Value::as_str) == Some("uuid");
+    let resolved = match prop.get("$ref").and_then(Value::as_str) {
+        Some(r) => schemas.get(schema_name(r))?,
+        None => prop,
+    };
+    if let Some(base) = key.strip_suffix("Ids")
+        && resolved.get("type").and_then(Value::as_str) == Some("array")
+        && resolved.get("items").is_some_and(is_uuid)
+    {
+        return Some((base, true));
+    }
+    if let Some(base) = key.strip_suffix("Id")
+        && is_uuid(prop)
+    {
+        return Some((base, false));
+    }
+    if resolved.get("type").and_then(Value::as_str) == Some("array")
+        && resolved.get("items").is_some_and(is_uuid)
+    {
+        return Some((key, true));
+    }
+    None
 }
 
 fn schema_name(reference: &str) -> &str {
@@ -98,19 +354,26 @@ fn flatten_hierarchies(schemas: &mut Map<String, Value>) {
             .expect("discriminator.mapping")
             .clone();
 
-        let mut variants = Vec::with_capacity(mapping.len());
+        // Several tag values may share one subtype schema (the IPv6 named protocols all map
+        // to one DTO), so the tag is pinned to every value that selects the schema.
+        let mut by_schema: Vec<(String, Vec<String>)> = Vec::new();
         for (tag_value, reference) in &mapping {
-            let reference = reference.as_str().expect("mapping value is a $ref");
-            let sub_name = schema_name(reference).to_string();
+            let sub_name = schema_name(reference.as_str().expect("mapping value is a $ref"));
+            match by_schema.iter_mut().find(|(n, _)| n == sub_name) {
+                Some((_, values)) => values.push(tag_value.clone()),
+                None => by_schema.push((sub_name.to_string(), vec![tag_value.clone()])),
+            }
+        }
+        let mut variants = Vec::with_capacity(by_schema.len());
+        for (sub_name, tag_values) in by_schema {
             let sub = schemas[&sub_name].clone();
-            let merged = match sub.get("allOf").and_then(Value::as_array) {
+            let mut merged = match sub.get("allOf").and_then(Value::as_array) {
                 Some(parts) => merge_all_of(schemas, &base_name, &base, parts, &sub),
                 None => sub,
             };
-            let mut merged = merged;
-            pin_tag(&mut merged, &tag, tag_value);
-            schemas.insert(sub_name, merged);
-            variants.push(json!({ "$ref": reference }));
+            pin_tag(&mut merged, &tag, &tag_values);
+            schemas.insert(sub_name.clone(), merged);
+            variants.push(json!({ "$ref": format!("#/components/schemas/{sub_name}") }));
         }
 
         let mut union = json!({
@@ -164,8 +427,8 @@ fn merge_all_of(
     merged
 }
 
-fn pin_tag(schema: &mut Value, tag: &str, value: &str) {
-    schema["properties"][tag] = json!({ "type": "string", "enum": [value] });
+fn pin_tag(schema: &mut Value, tag: &str, values: &[String]) {
+    schema["properties"][tag] = json!({ "type": "string", "enum": values });
     let required = schema["required"].as_array_mut();
     match required {
         Some(r) if !r.iter().any(|v| v == tag) => r.push(json!(tag)),

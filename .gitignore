@@ -3,3 +3,4 @@
 # exporter output: UniFi configuration dumps belong in a private repository, never here
 /export/
 .idea/
+/dist/
