@@ -135,6 +135,7 @@ cargo +nightly fmt --all -- --config imports_granularity=crate,group_imports=Std
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace
 scripts/check-crds.sh            # the chart's CRDs must match the binary's output
+scripts/check-release.sh v0.2.0  # before tagging: workspace and chart versions match the tag
 ```
 
 The end-to-end test in `crates/unifi-operator/tests/e2e.rs` runs when
@@ -148,3 +149,12 @@ document, drop the new file in, point `SPEC` in `build.rs` at it, and build; see
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
+
+## Releasing
+
+The operator, `unifictl` and the chart share one version. To release: set `version` in the
+workspace `Cargo.toml` and both `version` and `appVersion` in `charts/unifi-operator/Chart.yaml`,
+merge, then push a `vX.Y.Z` tag. The tag pipeline checks the three agree, builds the binaries for
+both architectures, pushes the image as `<registry>/homelab/unifi-operator:vX.Y.Z`, publishes the
+chart to the project's Helm package registry (`stable` channel) and the binaries to its generic
+package registry, and creates the GitLab Release with links to them.

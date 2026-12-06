@@ -1,6 +1,6 @@
 [package]
 name                   = "unifictl"
-version                = "0.1.0"
+version.workspace      = true
 description            = "Command-line companion to unifi-api: inspect a UniFi Network console and export its configuration"
 publish                = false
 edition.workspace      = true

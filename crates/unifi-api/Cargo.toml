@@ -1,6 +1,6 @@
 [package]
 name                   = "unifi-api"
-version                = "0.1.0"
+version.workspace      = true
 description            = "Client for the UniFi Network Integration API, generated from Ubiquiti's published OpenAPI document"
 readme                 = "README.md"
 keywords               = ["unifi", "ubiquiti", "network", "api-client"]
