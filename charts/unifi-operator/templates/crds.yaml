@@ -215,7 +215,177 @@ spec:
                     type: boolean
                   ipv4Configuration:
                     description: '`SpecGatewayManagedIPv4Configuration`'
-                    x-kubernetes-preserve-unknown-fields: true
+                    properties:
+                      additionalHostIpSubnets:
+                        description: Additional host IP subnets assigned to this VLAN.
+                        items:
+                          type: string
+                        type: array
+                      autoScaleEnabled:
+                        description: Whether the Network can automatically scale its subnet size based on the number of active DHCP leases.
+                        type: boolean
+                      dhcpConfiguration:
+                        anyOf:
+                        - required:
+                          - mode
+                        - required:
+                          - mode
+                        - required:
+                          - mode
+                        nullable: true
+                        properties:
+                          dhcpServerIpAddresses:
+                            description: DHCP Server IP addresses
+                            items:
+                              type: string
+                            type: array
+                          dnsServerIpAddressesOverride:
+                            description: List of DNS servers assigned to client devices by the DHCP server. If none are specified, they will be selected automatically.
+                            items:
+                              type: string
+                            type: array
+                          domainName:
+                            description: Domain name that can be used to access network in the browser.
+                            nullable: true
+                            type: string
+                          gatewayIpAddressOverride:
+                            description: Gateway IP address provided to DHCP clients. If null, the default gateway will be assigned.
+                            nullable: true
+                            type: string
+                          ipAddressRange:
+                            description: '`SpecIpAddressRange`'
+                            nullable: true
+                            properties:
+                              start:
+                                type: string
+                              stop:
+                                type: string
+                            required:
+                            - start
+                            - stop
+                            type: object
+                          leaseTimeSeconds:
+                            description: The lease time in seconds for addresses in this range.
+                            format: int32
+                            nullable: true
+                            type: integer
+                          mode:
+                            description: '`SpecIPv4DhcpRelayConfigurationMode`'
+                            enum:
+                            - RELAY
+                            - SERVER
+                            type: string
+                          ntpServerIpAddresses:
+                            description: Network Time Protocol (NTP) server IP addresses.
+                            items:
+                              type: string
+                            type: array
+                          option43Value:
+                            description: Custom DHCP option (43) — the value MUST be the UniFi Network application's host IP address.
+                            nullable: true
+                            type: string
+                          pingConflictDetectionEnabled:
+                            nullable: true
+                            type: boolean
+                          pxeConfiguration:
+                            description: '`SpecPxeConfiguration`'
+                            nullable: true
+                            properties:
+                              filename:
+                                description: '`SpecPxeConfigurationFilename`'
+                                type: string
+                              serverIpAddress:
+                                type: string
+                            required:
+                            - filename
+                            - serverIpAddress
+                            type: object
+                          tftpServerAddress:
+                            description: Trivial File Transfer Protocol (TFTP) server address — accepts a hostname, URL or IP address.
+                            nullable: true
+                            type: string
+                          timeOffsetSeconds:
+                            description: Time offset in seconds from UTC.
+                            format: int32
+                            nullable: true
+                            type: integer
+                          winsServerIpAddresses:
+                            description: Windows Internet Name Service (WINS) server IP addresses.
+                            items:
+                              type: string
+                            type: array
+                          wpadUrl:
+                            description: Web Proxy Auto-Discovery (WPAD) URL.
+                            nullable: true
+                            type: string
+                        type: object
+                      hostIpAddress:
+                        type: string
+                      natOutboundIpAddressConfiguration:
+                        description: List of NAT Outbound Configurations defining which IP addresses are used for NAT translation. This array must contain all WAN interfaces with `static` or `PPPoE` IPv4 connection configuration.
+                        items:
+                          anyOf:
+                          - required:
+                            - type
+                            - wanInterfaceId
+                          - required:
+                            - type
+                            - wanInterfaceId
+                          description: '`SpecWannatOutboundConfiguration`'
+                          properties:
+                            ipAddressSelectionMode:
+                              description: IP address selection mode which determines how the IP address will be selected from the group of IP addresses to translate the traffic on network using NAT.
+                              enum:
+                              - MAIN
+                              - ALL
+                              - null
+                              nullable: true
+                              type: string
+                            ipAddressSelectors:
+                              description: List of IP addresses or address ranges which determines which IP addresses will be used to translate the traffic on network using NAT.
+                              items:
+                                anyOf:
+                                - required:
+                                  - type
+                                - required:
+                                  - type
+                                description: '`SpecIpAddressSelector2`'
+                                properties:
+                                  start:
+                                    nullable: true
+                                    type: string
+                                  stop:
+                                    nullable: true
+                                    type: string
+                                  type:
+                                    description: '`SpecIpAddressSelectorType`'
+                                    enum:
+                                    - IP_ADDRESS
+                                    - IP_ADDRESS_RANGE
+                                    type: string
+                                  value:
+                                    nullable: true
+                                    type: string
+                                type: object
+                              type: array
+                            type:
+                              description: '`SpecNatOutboundAutoConfigurationType`'
+                              enum:
+                              - AUTO
+                              - STATIC
+                              type: string
+                            wanInterfaceId:
+                              format: uuid
+                              type: string
+                          type: object
+                        type: array
+                      prefixLength:
+                        type: integer
+                    required:
+                    - autoScaleEnabled
+                    - hostIpAddress
+                    - prefixLength
+                    type: object
                   ipv6Configuration:
                     anyOf:
                     - required:
@@ -971,7 +1141,57 @@ spec:
                         type: array
                       radiusConfiguration:
                         description: '`SpecIntegrationWifiNonEnterpriseRadiusConfigurationDto`'
-                        x-kubernetes-preserve-unknown-fields: true
+                        properties:
+                          macAuthenticationConfiguration:
+                            description: '`SpecIntegrationWifiRadiusMacAuthenticationConfigurationDto`'
+                            properties:
+                              macAddressFormat:
+                                description: '`SpecIntegrationWifiRadiusMacAuthenticationConfigurationDtoMacAddressFormat`'
+                                enum:
+                                - UPPERCASE_NOT_SEPARATED
+                                - UPPERCASE_DASH_SEPARATED
+                                - UPPERCASE_COLON_SEPARATED
+                                - LOWERCASE_NOT_SEPARATED
+                                - LOWERCASE_COLON_SEPARATED
+                                - LOWERCASE_DASH_SEPARATED
+                                type: string
+                            required:
+                            - macAddressFormat
+                            type: object
+                          nasId:
+                            anyOf:
+                            - required:
+                              - type
+                            - required:
+                              - type
+                            description: '`SpecWifiRadiusNasidConfiguration`'
+                            properties:
+                              source:
+                                description: '`SpecIntegrationWifiDerivedNasIdDtoSource`'
+                                enum:
+                                - DEVICE_MAC_ADDRESS
+                                - DEVICE_NAME
+                                - SITE_NAME
+                                - BSSID
+                                - null
+                                nullable: true
+                                type: string
+                              type:
+                                description: '`SpecIntegrationWifiDerivedNasIdDtoType`'
+                                enum:
+                                - DERIVED
+                                - USER_DEFINED
+                                type: string
+                              value:
+                                nullable: true
+                                type: string
+                            type: object
+                          profileId:
+                            type: string
+                        required:
+                        - nasId
+                        - profileId
+                        type: object
                       saeConfiguration:
                         description: '`SpecIntegrationWifiSaeConfigurationDto`'
                         nullable: true
@@ -1953,7 +2173,54 @@ spec:
                         - IPV6
                         type: string
                       protocolFilter:
-                        x-kubernetes-preserve-unknown-fields: true
+                        anyOf:
+                        - required:
+                          - type
+                        - required:
+                          - type
+                        - required:
+                          - type
+                        - required:
+                          - type
+                        - required:
+                          - type
+                        - required:
+                          - type
+                        - required:
+                          - type
+                        nullable: true
+                        properties:
+                          matchOpposite:
+                            description: Match on all protocols except the specified protocol.
+                            nullable: true
+                            type: boolean
+                          preset:
+                            description: Defines rules for matching by protocol preset.
+                            properties:
+                              name:
+                                description: '`SpecIntegrationFirewallPolicyIpv4ProtocolPresetTcpUdpDtoName`'
+                                enum:
+                                - TCP_UDP
+                                type: string
+                            required:
+                            - name
+                            type: object
+                          protocol:
+                            nullable: true
+                            x-kubernetes-preserve-unknown-fields: true
+                          protocolNumber:
+                            description: Protocol number as defined by IANA.
+                            format: int32
+                            nullable: true
+                            type: integer
+                          type:
+                            description: '`SpecIntegrationFirewallPolicyIpv4NamedProtocolFilterDtoType`'
+                            enum:
+                            - NAMED_PROTOCOL
+                            - PRESET
+                            - PROTOCOL_NUMBER
+                            type: string
+                        type: object
                     type: object
                   ipsecFilter:
                     description: Match on traffic encrypted, or not encrypted by IPsec. If null, matches all traffic.
@@ -3180,6 +3447,7 @@ spec:
                     nullable: true
                     type: string
                   destinationFilter:
+                    nullable: true
                     x-kubernetes-preserve-unknown-fields: true
                   enabled:
                     type: boolean
@@ -3226,6 +3494,7 @@ spec:
                     nullable: true
                     type: array
                   sourceFilter:
+                    nullable: true
                     x-kubernetes-preserve-unknown-fields: true
                   type:
                     description: '`SpecIntegrationIpAclRuleCreateUpdateDtoType`'
@@ -3538,8 +3807,42 @@ spec:
                 properties:
                   items:
                     items:
+                      anyOf:
+                      - required:
+                        - type
+                      - required:
+                        - type
+                      - required:
+                        - type
+                      - required:
+                        - type
+                      - required:
+                        - type
+                      - required:
+                        - type
+                      - required:
+                        - type
                       description: '`SpecIPv4Matching`'
-                      x-kubernetes-preserve-unknown-fields: true
+                      properties:
+                        start:
+                          description: IPv4 start address
+                          x-kubernetes-preserve-unknown-fields: true
+                        stop:
+                          description: IPv4 stop address
+                          x-kubernetes-preserve-unknown-fields: true
+                        type:
+                          description: '`SpecAddressIPv4MatchingType`'
+                          enum:
+                          - IP_ADDRESS
+                          - IP_ADDRESS_RANGE
+                          - SUBNET
+                          - PORT_NUMBER
+                          - PORT_NUMBER_RANGE
+                          type: string
+                        value:
+                          description: IPv4 address
+                          x-kubernetes-preserve-unknown-fields: true
+                      type: object
                     type: array
                   name:
                     description: '`SpecIntegrationIpV4TrafficMatchingListCreateUpdateDtoName`'

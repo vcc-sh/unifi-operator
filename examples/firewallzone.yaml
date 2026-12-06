@@ -19,8 +19,9 @@ spec:
       prefixLength: 24
       dhcpConfiguration:
         mode: SERVER
-        rangeStart: 10.0.30.100
-        rangeStop: 10.0.30.250
+        ipAddressRange:
+          start: 10.0.30.100
+          stop: 10.0.30.250
 ---
 apiVersion: unifi.homelab.dev/v1alpha1
 kind: FirewallZone

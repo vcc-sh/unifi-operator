@@ -147,10 +147,10 @@ will run on a schedule, since the application is not redistributable and is slow
 
 ## Open questions
 
-- A property whose shape differs between union variants (a gateway network's
-  `ipv4Configuration` against a switch network's, a firewall policy filter's `value`) is untyped
-  in the CRD today. Splitting such unions into per-variant kinds or fields would restore schema
-  validation at the cost of mirroring the API less directly.
+- A property that is a scalar in one union variant and an object or array in another (a traffic
+  filter's `value`, a schedule's `repeatOnDays`) is untyped in the CRD, since Kubernetes allows
+  one type per property; thirteen such fields remain. Splitting those unions into per-variant
+  fields would restore validation at the cost of mirroring the API less directly.
 
 - Whether `Network` should expose the switch-managed and unmanaged variants in v1alpha1 or only
   gateway-managed networks.
