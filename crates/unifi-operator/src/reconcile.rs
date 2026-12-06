@@ -5,13 +5,7 @@
 //! (resolving references), find the console object by external name, then create, update,
 //! or only report, as `spec.managementPolicies` allows. The outcome lands in `status`.
 
-use std::{
-    collections::HashMap,
-    fmt::Debug,
-    future::Future,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::Duration,
-};
+use std::{collections::HashMap, fmt::Debug, future::Future, sync::Arc, time::Duration};
 
 use futures::StreamExt;
 use kube::{
@@ -25,6 +19,7 @@ use kube::{
         watcher,
     },
 };
+use parking_lot::Mutex;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use tracing::{debug, info, warn};
@@ -73,7 +68,7 @@ pub struct Context {
     pub providers: Providers,
     pub default_poll: Duration,
     /// Consecutive failures per object, for [`error_policy`]'s backoff. Never held across an
-    /// await, hence a std mutex.
+    /// await, hence a plain mutex.
     failures: Mutex<HashMap<String, u32>>,
 }
 
@@ -85,11 +80,6 @@ impl Context {
             default_poll,
             failures: Mutex::new(HashMap::new()),
         }
-    }
-
-    /// Poisoning cannot leave the counters half-updated, so the map stays usable.
-    fn failures(&self) -> MutexGuard<'_, HashMap<String, u32>> {
-        self.failures.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -236,7 +226,7 @@ pub async fn reconcile<K: External>(obj: Arc<K>, ctx: Arc<Context>) -> Result<Ac
     let key = format!("{}/{namespace}/{}", K::kind(&()), obj.name_any());
     match result {
         Ok(action) => {
-            ctx.failures().remove(&key);
+            ctx.failures.lock().remove(&key);
             Ok(action)
         }
         Err(kube::runtime::finalizer::Error::ApplyFailed(e))
@@ -446,7 +436,7 @@ pub fn error_policy<K: External>(obj: Arc<K>, err: &Error, ctx: Arc<Context>) ->
         obj.name_any()
     );
     let attempts = {
-        let mut failures = ctx.failures();
+        let mut failures = ctx.failures.lock();
         let n = failures.entry(key).or_insert(0);
         *n = n.saturating_add(1);
         *n

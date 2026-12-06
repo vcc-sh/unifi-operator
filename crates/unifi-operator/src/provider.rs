@@ -2,12 +2,13 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use k8s_openapi::api::core::v1::Secret;
 use kube::{Api, ResourceExt, runtime::controller::Action};
+use parking_lot::Mutex;
 use tracing::{info, warn};
 use unifi_api::Client;
 
@@ -22,7 +23,7 @@ use crate::{
 /// after [`Providers::TTL`] so a changed site list is noticed.
 #[derive(Default)]
 pub struct Providers {
-    /// Never held across an await, hence a std mutex.
+    /// Never held across an await, hence a plain mutex.
     cache: Mutex<HashMap<(String, String), Cached>>,
 }
 
@@ -34,11 +35,6 @@ struct Cached {
 
 impl Providers {
     pub const TTL: Duration = Duration::from_secs(600);
-
-    /// A poisoned cache is still a valid cache: the panicking thread held no half-written entry.
-    fn cache(&self) -> MutexGuard<'_, HashMap<(String, String), Cached>> {
-        self.cache.lock().unwrap_or_else(PoisonError::into_inner)
-    }
 
     pub async fn context(
         &self,
@@ -68,7 +64,7 @@ impl Providers {
             secret.resource_version().unwrap_or_default(),
         );
         let key = (namespace.to_string(), name.to_string());
-        if let Some(c) = self.cache().get(&key)
+        if let Some(c) = self.cache.lock().get(&key)
             && c.version == version
             && c.since.elapsed() < Self::TTL
         {
@@ -98,7 +94,7 @@ impl Providers {
             site: site.id,
             site_name: site.name,
         };
-        self.cache().insert(
+        self.cache.lock().insert(
             key,
             Cached {
                 version,
@@ -110,7 +106,8 @@ impl Providers {
     }
 
     pub fn forget(&self, namespace: &str, name: &str) {
-        self.cache()
+        self.cache
+            .lock()
             .remove(&(namespace.to_string(), name.to_string()));
     }
 }
