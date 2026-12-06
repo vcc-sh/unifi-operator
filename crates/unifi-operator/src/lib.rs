@@ -35,12 +35,25 @@ pub mod annotations {
     pub const PAUSED: &str = "unifi.homelab.dev/paused";
     /// Per-resource drift poll interval (humantime), overriding the operator's default.
     pub const POLL_INTERVAL: &str = "unifi.homelab.dev/poll-interval";
+    /// RFC 3339 time of the last create attempt, written before the console call.
+    pub const EXTERNAL_CREATE_PENDING: &str = "unifi.homelab.dev/external-create-pending";
+    /// RFC 3339 time the last create's id was recorded, written with `external-name`.
+    pub const EXTERNAL_CREATE_SUCCEEDED: &str = "unifi.homelab.dev/external-create-succeeded";
+    /// RFC 3339 time the last create was reported failed by the console.
+    pub const EXTERNAL_CREATE_FAILED: &str = "unifi.homelab.dev/external-create-failed";
 
     #[cfg(test)]
     mod tests {
         #[test]
         fn annotations_live_under_the_api_group() {
-            for key in [super::EXTERNAL_NAME, super::PAUSED, super::POLL_INTERVAL] {
+            for key in [
+                super::EXTERNAL_NAME,
+                super::PAUSED,
+                super::POLL_INTERVAL,
+                super::EXTERNAL_CREATE_PENDING,
+                super::EXTERNAL_CREATE_SUCCEEDED,
+                super::EXTERNAL_CREATE_FAILED,
+            ] {
                 assert_eq!(
                     key.split_once('/').map(|(g, _)| g),
                     Some(crate::GROUP),

@@ -97,8 +97,8 @@ Why Crossplane conventions rather than a Crossplane provider: a Crossplane provi
 written against crossplane-runtime (Go) and packaged as an xpkg; this controller is kube-rs and
 can run on a cluster without Crossplane installed. The field shapes are the same, so a later
 xpkg wrapper or Crossplane composition can consume these kinds unchanged.
-The annotations (`external-name`, `paused`, `poll-interval`) carry the same meanings as
-Crossplane's but live under the operator's own group; a bridge would mirror them into
+The annotations (`external-name`, `paused`, `poll-interval`, `external-create-pending/
+succeeded/failed`) carry the same meanings as Crossplane's but live under the operator's own group; a bridge would mirror them into
 `crossplane.io/…` rather than this operator borrowing a domain it does not own.
 
 `ProviderConfig` holds the console URL and an optional site, and points at a Secret key holding
@@ -122,7 +122,12 @@ the process down with a non-zero exit so Kubernetes restarts it.
 Observe → compare → act, gated by `managementPolicies`:
 
 1. Resolve the external id: the `unifi.homelab.dev/external-name` annotation, else `status`, else
-   (if `Create` is allowed) create and record the id in the annotation.
+   (if `Create` is allowed) create and record the id in the annotation. A create is bracketed
+   by timestamps: `external-create-pending` before the POST, then `external-create-succeeded`
+   together with the id, or `external-create-failed`. A `pending` newer than both others means
+   the outcome was lost (the process died between the POST and recording the id); the resource
+   then reports `Ready=False/CreateIncomplete` and nothing is created or adopted until a human
+   sets the external name or deletes it, so an object is never created twice.
 2. GET the object. 404 with `Create` allowed: create. 404 otherwise: `Ready=False/Unavailable`.
 3. Compare the API's current object with `forProvider` field by field, ignoring server-managed
    fields (`id`, `metadata.origin`, counters). Differences with `Update` allowed: PUT the full

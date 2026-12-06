@@ -121,6 +121,9 @@ pub enum Reason {
     UpdateNotAllowed,
     /// A referenced resource or Secret does not exist yet; the operator is waiting for it.
     ReferenceNotReady,
+    /// A create started but its result was never recorded; the resource stays untouched until
+    /// a human sets the external name or deletes it.
+    CreateIncomplete,
 }
 
 /// A status condition, in the shape of `metav1.Condition`.
