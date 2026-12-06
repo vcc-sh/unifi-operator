@@ -25,7 +25,8 @@
 //!    passphrases, pre-shared keys, RADIUS and other shared secrets) becomes optional and gains
 //!    a sibling `…SecretRef` field naming a key in a Kubernetes Secret. These `Spec*` types are
 //!    what the operator's custom resources carry; the operator resolves the references, reads
-//!    the Secrets and converts to the API type.
+//!    the Secrets and converts to the API type. A list that gained a `…Refs` sibling is
+//!    serialized even when empty, so the API type, which still requires it, converts.
 
 use std::{collections::BTreeMap, env, fs, path::Path};
 
@@ -52,7 +53,7 @@ fn main() {
     let generator = Generator::build(&settings, &spec).expect("build generator");
     let tokens = generator.generate_sdk().into_stream();
     let ast = syn::parse2(tokens).expect("generated code parses");
-    let content = add_schema_derive(&prettyplease::unparse(&ast));
+    let content = keep_referenced_lists(&add_schema_derive(&prettyplease::unparse(&ast)));
 
     let out = Path::new(&env::var("OUT_DIR").unwrap()).join("codegen.rs");
     fs::write(out, content).expect("write generated client");
@@ -82,6 +83,75 @@ fn add_schema_derive(code: &str) -> String {
         out.push_str(line);
     }
     out
+}
+
+/// In the `Spec…` twins a list that gained a `…Refs` sibling is no longer required, so a
+/// resource may fill it by references alone; typify renders such a list with
+/// `skip_serializing_if = Vec::is_empty`. The operator converts a spec by serializing it and
+/// deserializing the API type, which still requires the list, so an empty list has to be
+/// written. This drops the skip from every list a `…Refs` field feeds.
+fn keep_referenced_lists(code: &str) -> String {
+    const SKIP: &str = "skip_serializing_if = \"::std::vec::Vec::is_empty\"";
+    const STRUCT: &str = "\n    pub struct Spec";
+    const END: &str = "\n    }\n";
+    let mut out = String::with_capacity(code.len());
+    let mut rest = code;
+    let mut kept = 0;
+    while let Some(at) = rest.find(STRUCT) {
+        let start = at + 1;
+        let line_end = start + rest[start..].find('\n').expect("line ends");
+        if !rest[start..line_end].ends_with('{') {
+            out.push_str(&rest[..line_end]);
+            rest = &rest[line_end..];
+            continue;
+        }
+        let end = line_end + rest[line_end..].find(END).expect("struct block closes") + END.len();
+        out.push_str(&rest[..start]);
+        out.push_str(&keep_lists_in(&rest[start..end], SKIP, &mut kept));
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    assert!(
+        kept > 0,
+        "no referenced list found: has the generated layout changed?"
+    );
+    out
+}
+
+fn keep_lists_in(block: &str, skip: &str, kept: &mut usize) -> String {
+    let renames: Vec<&str> = block
+        .split("rename = \"")
+        .skip(1)
+        .filter_map(|s| s.split('"').next())
+        .collect();
+    let mut block = block.to_string();
+    for name in &renames {
+        let Some(base) = name.strip_suffix("Refs") else {
+            continue;
+        };
+        let ids = format!("{base}Ids");
+        let target = if renames.contains(&ids.as_str()) {
+            ids
+        } else {
+            base.to_string()
+        };
+        let marker = format!("rename = \"{target}\"");
+        let at = block
+            .find(&marker)
+            .unwrap_or_else(|| panic!("{name} has no {target} field to feed"));
+        let close = at + block[at..].find(")]").expect("serde attribute closes");
+        let Some(pos) = block[at..close].find(skip) else {
+            continue;
+        };
+        let (head, tail) = block.split_at(at + pos);
+        let head = head
+            .trim_end()
+            .strip_suffix(',')
+            .expect("skip follows a comma");
+        block = format!("{head}{}", &tail[skip.len()..]);
+        *kept += 1;
+    }
+    block
 }
 
 fn normalize(doc: &mut Value) {
