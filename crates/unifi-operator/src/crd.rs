@@ -116,6 +116,8 @@ pub enum Reason {
     InSync,
     Drift,
     UpdateNotAllowed,
+    /// A referenced resource or Secret does not exist yet; the operator is waiting for it.
+    ReferenceNotReady,
 }
 
 /// A status condition, in the shape of `metav1.Condition`.

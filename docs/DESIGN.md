@@ -108,7 +108,13 @@ the policies).
 ## Reconciliation
 
 Standard kube-rs controller per kind, finalizer per object, exponential backoff on API errors,
-periodic requeue (default 5 minutes) to detect drift.
+periodic requeue (default 5 minutes) to detect drift. A resource whose `…Ref` or `…SecretRef`
+names something that does not exist yet (or has no external name yet) is not failed: it reports
+`Ready=False/ReferenceNotReady` and is requeued shortly, and every controller also watches the
+kinds its spec can reference (plus ProviderConfigs) so the dependent is woken as soon as the
+referenced object changes. The controllers run as separate tasks under one cancellation token:
+SIGTERM finishes in-flight reconciles before exit, and a controller that stops on its own takes
+the process down with a non-zero exit so Kubernetes restarts it.
 
 Observe → compare → act, gated by `managementPolicies`:
 

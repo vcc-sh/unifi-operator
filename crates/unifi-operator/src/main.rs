@@ -4,17 +4,24 @@ use std::{sync::Arc, time::Duration};
 
 use anyhow::{Context as _, Result};
 use clap::{Parser, Subcommand};
-use kube::runtime::{Controller, controller::Action, watcher};
-use tracing::warn;
+use tokio::{
+    signal::unix::{SignalKind, signal},
+    task::JoinSet,
+};
+use tokio_util::sync::CancellationToken;
+use tracing::{Instrument, debug, error, info, info_span, warn};
 use unifi_operator::{
-    crd::ProviderConfig,
     kinds::{
         self, AclRule, AclRuleOrdering, DnsPolicy, FirewallPolicy, FirewallPolicyOrdering,
         FirewallZone, Network, TrafficMatchingList, WifiBroadcast,
     },
-    provider::reconcile_provider_config,
-    reconcile::{Context, run_controller},
+    provider::run_provider_controller,
+    reconcile::{Context, External, run_controller},
 };
+
+/// How long in-flight reconciles get to finish after shutdown starts; inside the pod's
+/// termination grace period (30 s) so Kubernetes does not kill them first.
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(25);
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -40,6 +47,14 @@ enum Command {
     Crds,
 }
 
+/// Why a supervised task returned.
+enum Outcome {
+    /// SIGTERM or SIGINT arrived.
+    Signal,
+    /// A controller's stream ended. Expected after shutdown began, a fault before.
+    ControllerEnded { kind: String },
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
@@ -61,41 +76,116 @@ async fn main() -> Result<()> {
             let kube = kube::Client::try_default()
                 .await
                 .context("connect to the Kubernetes API")?;
-            let ctx = Arc::new(Context::new(kube.clone(), poll_interval));
-            let providers = {
-                let ctx = ctx.clone();
+            let ctx = Arc::new(Context::new(kube, poll_interval));
+            let shutdown = CancellationToken::new();
+            let mut tasks = JoinSet::new();
+
+            let mut term = signal(SignalKind::terminate()).context("install SIGTERM handler")?;
+            let mut int = signal(SignalKind::interrupt()).context("install SIGINT handler")?;
+            let token = shutdown.clone();
+            tasks.spawn(
                 async move {
-                    use futures::StreamExt;
-                    Controller::new(
-                        kube::Api::<ProviderConfig>::all(kube),
-                        watcher::Config::default(),
-                    )
-                    .shutdown_on_signal()
-                    .run(
-                        reconcile_provider_config,
-                        |_, e, _| {
-                            warn!(error = %e, "provider config reconcile failed");
-                            Action::requeue(Duration::from_secs(30))
-                        },
-                        ctx,
-                    )
-                    .for_each(|_| async {})
-                    .await;
+                    tokio::select! {
+                        _ = term.recv() => Outcome::Signal,
+                        _ = int.recv() => Outcome::Signal,
+                        _ = token.cancelled() => Outcome::ControllerEnded { kind: "signals".into() },
+                    }
                 }
-            };
-            tokio::join!(
-                providers,
-                run_controller::<Network>(ctx.clone()),
-                run_controller::<WifiBroadcast>(ctx.clone()),
-                run_controller::<FirewallZone>(ctx.clone()),
-                run_controller::<FirewallPolicy>(ctx.clone()),
-                run_controller::<FirewallPolicyOrdering>(ctx.clone()),
-                run_controller::<DnsPolicy>(ctx.clone()),
-                run_controller::<AclRule>(ctx.clone()),
-                run_controller::<AclRuleOrdering>(ctx.clone()),
-                run_controller::<TrafficMatchingList>(ctx.clone()),
+                .instrument(info_span!("signals")),
             );
-            Ok(())
+
+            let ctx_p = ctx.clone();
+            let token = shutdown.clone();
+            tasks.spawn(
+                async move {
+                    run_provider_controller(ctx_p, token).await;
+                    Outcome::ControllerEnded {
+                        kind: "ProviderConfig".into(),
+                    }
+                }
+                .instrument(info_span!("controller", kind = "ProviderConfig")),
+            );
+            spawn_controller::<Network>(&mut tasks, &ctx, &shutdown);
+            spawn_controller::<WifiBroadcast>(&mut tasks, &ctx, &shutdown);
+            spawn_controller::<FirewallZone>(&mut tasks, &ctx, &shutdown);
+            spawn_controller::<FirewallPolicy>(&mut tasks, &ctx, &shutdown);
+            spawn_controller::<FirewallPolicyOrdering>(&mut tasks, &ctx, &shutdown);
+            spawn_controller::<DnsPolicy>(&mut tasks, &ctx, &shutdown);
+            spawn_controller::<AclRule>(&mut tasks, &ctx, &shutdown);
+            spawn_controller::<AclRuleOrdering>(&mut tasks, &ctx, &shutdown);
+            spawn_controller::<TrafficMatchingList>(&mut tasks, &ctx, &shutdown);
+
+            supervise(tasks, shutdown).await
         }
     }
+}
+
+fn spawn_controller<K: External>(
+    tasks: &mut JoinSet<Outcome>,
+    ctx: &Arc<Context>,
+    shutdown: &CancellationToken,
+) where
+    K::DynamicType: Default + std::fmt::Debug + Clone + Eq + std::hash::Hash + Unpin,
+{
+    let kind = K::kind(&()).into_owned();
+    let span = info_span!("controller", kind = %kind);
+    let ctx = ctx.clone();
+    let shutdown = shutdown.clone();
+    tasks.spawn(
+        async move {
+            run_controller::<K>(ctx, shutdown).await;
+            Outcome::ControllerEnded { kind }
+        }
+        .instrument(span),
+    );
+}
+
+/// Wait for the tasks. A signal starts a graceful shutdown; a controller ending before one
+/// started is a fault that also starts the shutdown and makes the process exit non-zero, so
+/// Kubernetes restarts it instead of leaving a half-running operator.
+async fn supervise(mut tasks: JoinSet<Outcome>, shutdown: CancellationToken) -> Result<()> {
+    let mut fault = false;
+    loop {
+        let next = if shutdown.is_cancelled() {
+            match tokio::time::timeout(DRAIN_TIMEOUT, tasks.join_next()).await {
+                Ok(next) => next,
+                Err(_elapsed) => {
+                    warn!(
+                        remaining = tasks.len(),
+                        "drain timed out; aborting remaining tasks"
+                    );
+                    tasks.shutdown().await;
+                    None
+                }
+            }
+        } else {
+            tasks.join_next().await
+        };
+        let Some(result) = next else {
+            break;
+        };
+        match result {
+            Ok(Outcome::Signal) => {
+                info!("shutdown signal received; finishing in-flight reconciles");
+                shutdown.cancel();
+            }
+            Ok(Outcome::ControllerEnded { kind }) if shutdown.is_cancelled() => {
+                debug!(kind, "stopped");
+            }
+            Ok(Outcome::ControllerEnded { kind }) => {
+                error!(kind, "controller stopped unexpectedly; shutting down");
+                fault = true;
+                shutdown.cancel();
+            }
+            Err(join) => {
+                error!(error = %join, "controller task failed; shutting down");
+                fault = true;
+                shutdown.cancel();
+            }
+        }
+    }
+    if fault {
+        anyhow::bail!("a controller stopped; exiting so the pod restarts");
+    }
+    Ok(())
 }

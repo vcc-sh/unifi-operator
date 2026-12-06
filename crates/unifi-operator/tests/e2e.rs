@@ -22,7 +22,7 @@ use kube::{
 use serde_json::json;
 use unifi_operator::{
     crd::{ConditionType, ManagementPolicy, Reason},
-    kinds::{self, FirewallZone},
+    kinds::{self, FirewallZone, Network},
     reconcile::{Context, reconcile},
 };
 use wiremock::{
@@ -239,6 +239,66 @@ async fn observe_then_update_a_firewall_zone() {
         .unwrap();
     assert!(up_to_date.is_true(), "{up_to_date:?}");
     console.verify().await;
+
+    // A zone naming a Network that does not exist yet waits for it: Ready=False with
+    // ReferenceNotReady, not a reconcile error. Once the Network carries an external name the
+    // zone moves on (here to Unavailable, since the mock console has no zone by that name).
+    zones
+        .create(
+            &PostParams::default(),
+            &serde_json::from_value(json!({
+                "apiVersion": "unifi.homelab.dev/v1alpha1", "kind": "FirewallZone",
+                "metadata": {"name": "waiting"},
+                "spec": {
+                    "managementPolicies": ["Observe"],
+                    "forProvider": {"name": "Waiting", "networkRefs": [{"name": "lan"}]}
+                }
+            }))
+            .unwrap(),
+        )
+        .await
+        .expect("create waiting FirewallZone");
+    let condition = |zone: &FirewallZone, type_: ConditionType| {
+        zone.status
+            .as_ref()
+            .and_then(|s| s.conditions.iter().find(|c| c.type_ == type_).cloned())
+            .unwrap_or_else(|| panic!("{type_:?} condition on {}", zone.name_any()))
+    };
+    let obj = zones.get("waiting").await.unwrap();
+    reconcile::<FirewallZone>(Arc::new(obj), ctx.clone())
+        .await
+        .expect("waiting is not an error");
+    let ready = condition(&zones.get("waiting").await.unwrap(), ConditionType::Ready);
+    assert_eq!(ready.reason, Reason::ReferenceNotReady, "{ready:?}");
+    assert!(ready.message.contains("Network \"lan\""), "{ready:?}");
+
+    let networks: Api<Network> = Api::namespaced(kube.clone(), &ns);
+    networks
+        .create(
+            &PostParams::default(),
+            &serde_json::from_value(json!({
+                "apiVersion": "unifi.homelab.dev/v1alpha1", "kind": "Network",
+                "metadata": {"name": "lan", "annotations": {"crossplane.io/external-name": NET_A}},
+                "spec": {"managementPolicies": ["Observe"], "forProvider": {"name": "LAN"}}
+            }))
+            .unwrap(),
+        )
+        .await
+        .expect("create Network with external name");
+    let obj = zones.get("waiting").await.unwrap();
+    reconcile::<FirewallZone>(Arc::new(obj), ctx.clone())
+        .await
+        .expect("reference resolved");
+    let ready = condition(&zones.get("waiting").await.unwrap(), ConditionType::Ready);
+    assert_eq!(ready.reason, Reason::Unavailable, "{ready:?}");
+    zones
+        .delete("waiting", &DeleteParams::default())
+        .await
+        .unwrap();
+    let obj = zones.get("waiting").await.unwrap();
+    reconcile::<FirewallZone>(Arc::new(obj), ctx.clone())
+        .await
+        .expect("cleanup waiting");
 
     // Deleting with the default Orphan policy removes the finalizer without a console DELETE.
     zones.delete("iot", &DeleteParams::default()).await.unwrap();
