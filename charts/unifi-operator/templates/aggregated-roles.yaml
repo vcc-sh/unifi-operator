@@ -1,0 +1,28 @@
+{{- if .Values.rbac.aggregateToDefaultRoles }}
+# Aggregated into the built-in ClusterRoles: a subject bound to `view` reads the operator's
+# resources, one bound to `edit` or `admin` manages them.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "unifi-operator.fullname" . }}-view
+  labels:
+    {{- include "unifi-operator.labels" . | nindent 4 }}
+    rbac.authorization.k8s.io/aggregate-to-view: "true"
+rules:
+  - apiGroups: [unifi.homelab.dev]
+    resources: ["*"]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "unifi-operator.fullname" . }}-edit
+  labels:
+    {{- include "unifi-operator.labels" . | nindent 4 }}
+    rbac.authorization.k8s.io/aggregate-to-edit: "true"
+    rbac.authorization.k8s.io/aggregate-to-admin: "true"
+rules:
+  - apiGroups: [unifi.homelab.dev]
+    resources: ["*"]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+{{- end }}

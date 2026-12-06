@@ -27,6 +27,12 @@ serviceAccount:
   create: true
   name: ""
 
+rbac:
+  # Fold the operator's resources into the built-in `view`, `edit` and `admin` ClusterRoles
+  # through aggregation, so an account bound to `view` can read them and one bound to `edit`
+  # or `admin` can manage them.
+  aggregateToDefaultRoles: true
+
 # The image runs as distroless' `nonroot` user (uid 65532). The uid is stated here as a number
 # because the kubelet cannot verify `runAsNonRoot` against a user known only by name.
 podSecurityContext:
