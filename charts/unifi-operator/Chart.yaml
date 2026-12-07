@@ -2,8 +2,8 @@ apiVersion: v2
 name: unifi-operator
 description: Manage UniFi Network configuration as Kubernetes custom resources
 type: application
-version: 0.1.1
-appVersion: "0.1.1"
+version: 0.1.2
+appVersion: "0.1.2"
 home: https://github.com/vcc-sh/unifi-operator
 sources:
   - https://github.com/vcc-sh/unifi-operator
