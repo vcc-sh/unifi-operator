@@ -7,6 +7,8 @@ one version.
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-07
+
 ### Added
 
 - `values.schema.json` in the chart: Helm rejects unknown keys and wrong types at install.
@@ -60,7 +62,8 @@ First release.
   binaries for both architectures, and an `install.yaml` for installs without Helm.
 - Documentation site with a generated CRD reference and JSON schemas for editor completion.
 
-[Unreleased]: https://github.com/vcc-sh/unifi-operator/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/vcc-sh/unifi-operator/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/vcc-sh/unifi-operator/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/vcc-sh/unifi-operator/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/vcc-sh/unifi-operator/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/vcc-sh/unifi-operator/releases/tag/v0.1.0
