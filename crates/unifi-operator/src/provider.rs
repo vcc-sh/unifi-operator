@@ -21,17 +21,19 @@ use crate::{
     crd::{
         Condition, ConditionType, ProviderConfig, ProviderConfigStatus, Reason, merge_conditions,
     },
+    metrics::Metrics,
     reconcile::{Context, Error, ExternalContext, write_status},
 };
 
 /// Client cache keyed by ProviderConfig; entries expire when the config or Secret changes, or
 /// after [`Providers::TTL`] so a changed site list is noticed.
-#[derive(Default)]
 pub struct Providers {
     /// One slot per ProviderConfig. The outer mutex is never held across an await; the slot's
     /// async mutex is, so concurrent reconciles wait for one client to be built rather than
     /// each building their own.
     cache: Mutex<HashMap<(String, String), Slot>>,
+    /// Every client records into these families, labelled by its ProviderConfig.
+    metrics: Arc<Metrics>,
 }
 
 /// A ProviderConfig's cache entry, locked while a client is being built for it.
@@ -45,6 +47,13 @@ struct Cached {
 
 impl Providers {
     pub const TTL: Duration = Duration::from_secs(600);
+
+    pub fn new(metrics: Arc<Metrics>) -> Self {
+        Self {
+            cache: Mutex::new(HashMap::new()),
+            metrics,
+        }
+    }
 
     pub async fn context(
         &self,
@@ -106,6 +115,7 @@ impl Providers {
         let client = Client::builder(console, api_key)
             .accept_invalid_certs(config.spec.insecure_skip_verify)
             .user_agent(concat!("unifi-operator/", env!("CARGO_PKG_VERSION")))
+            .metrics(self.metrics.module_for(namespace, name))
             .build()?;
         let site = client.site(config.spec.site.as_deref()).await?;
         info!(provider = %name, namespace, site = %site.name, "connected");
@@ -132,6 +142,7 @@ impl Providers {
 /// Run the ProviderConfig controller until `shutdown` is cancelled or its watch stream ends.
 pub async fn run_provider_controller(ctx: Arc<Context>, shutdown: CancellationToken) {
     info!(kind = "ProviderConfig", "watching");
+    let metrics = ctx.metrics.clone();
     Controller::new(
         Api::<ProviderConfig>::all(ctx.kube.clone()),
         watcher::Config::default(),
@@ -145,16 +156,24 @@ pub async fn run_provider_controller(ctx: Arc<Context>, shutdown: CancellationTo
         },
         ctx,
     )
-    .for_each(|outcome| async move {
-        match outcome {
-            Ok((obj, action)) => debug!(object = %obj, ?action, "reconciled"),
-            // Already logged by the error policy with the retry delay.
-            Err(e @ controller::Error::ReconcilerFailed(..)) => {
-                debug!(error = %e, "reconcile failed")
+    .for_each(|outcome| {
+        let metrics = metrics.clone();
+        async move {
+            match outcome {
+                Ok((obj, action)) => debug!(object = %obj, ?action, "reconciled"),
+                // Already logged by the error policy with the retry delay.
+                Err(e @ controller::Error::ReconcilerFailed(..)) => {
+                    debug!(error = %e, "reconcile failed")
+                }
+                // Deleted between the event and the reconcile; nothing to do for it.
+                Err(e @ controller::Error::ObjectNotFound(_)) => {
+                    debug!(error = %e, "object gone")
+                }
+                Err(e) => {
+                    metrics.stream_error("ProviderConfig");
+                    warn!(error = %e, "controller error")
+                }
             }
-            // Deleted between the event and the reconcile; nothing to do for it.
-            Err(e @ controller::Error::ObjectNotFound(_)) => debug!(error = %e, "object gone"),
-            Err(e) => warn!(error = %e, "controller error"),
         }
     })
     .await;
@@ -183,6 +202,12 @@ pub async fn reconcile_provider_config(
     }
     .await;
 
+    ctx.metrics.provider(
+        &namespace,
+        &name,
+        outcome.is_ok(),
+        outcome.as_ref().ok().map(|(_, version)| version.as_str()),
+    );
     let status = match &outcome {
         Ok((cx, version)) => ProviderConfigStatus {
             application_version: Some(version.clone()),

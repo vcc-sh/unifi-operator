@@ -5,6 +5,7 @@
 //! never rename. Labels never carry a URL, a console id, a console name or a secret.
 
 use std::{
+    borrow::Cow,
     collections::HashMap,
     fmt::{self, Write as _},
     sync::{Arc, atomic::AtomicU64},
@@ -60,30 +61,30 @@ impl EncodeLabelValue for ExternalAction {
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct KindLabels {
-    kind: &'static str,
+    kind: Cow<'static, str>,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct ReconcileLabels {
-    kind: &'static str,
+    kind: Cow<'static, str>,
     outcome: ReconcileOutcome,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct ErrorLabels {
-    kind: &'static str,
+    kind: Cow<'static, str>,
     reason: &'static str,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct ActionLabels {
-    kind: &'static str,
+    kind: Cow<'static, str>,
     action: ExternalAction,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct ResourceLabels {
-    kind: &'static str,
+    kind: Cow<'static, str>,
     namespace: String,
     name: String,
 }
@@ -216,9 +217,18 @@ impl Metrics {
     }
 
     /// A reconcile of `kind` ended with `outcome` after `elapsed`.
-    pub fn reconciled(&self, kind: &'static str, outcome: ReconcileOutcome, elapsed: Duration) {
+    pub fn reconciled(
+        &self,
+        kind: impl Into<Cow<'static, str>>,
+        outcome: ReconcileOutcome,
+        elapsed: Duration,
+    ) {
+        let kind = kind.into();
         self.reconciles
-            .get_or_create(&ReconcileLabels { kind, outcome })
+            .get_or_create(&ReconcileLabels {
+                kind: kind.clone(),
+                outcome,
+            })
             .inc();
         self.reconcile_duration
             .get_or_create(&KindLabels { kind })
@@ -226,26 +236,33 @@ impl Metrics {
     }
 
     /// A reconcile of `kind` failed with `err`; the reason is the error's variant.
-    pub fn reconcile_error(&self, kind: &'static str, err: &crate::reconcile::Error) {
+    pub fn reconcile_error(
+        &self,
+        kind: impl Into<Cow<'static, str>>,
+        err: &crate::reconcile::Error,
+    ) {
         self.reconcile_errors
             .get_or_create(&ErrorLabels {
-                kind,
+                kind: kind.into(),
                 reason: err.into(),
             })
             .inc();
     }
 
     /// The operator changed a console object.
-    pub fn external_action(&self, kind: &'static str, action: ExternalAction) {
+    pub fn external_action(&self, kind: impl Into<Cow<'static, str>>, action: ExternalAction) {
         self.external_actions
-            .get_or_create(&ActionLabels { kind, action })
+            .get_or_create(&ActionLabels {
+                kind: kind.into(),
+                action,
+            })
             .inc();
     }
 
     /// A resource completed a reconcile at `at`.
     pub fn resource_reconciled(
         &self,
-        kind: &'static str,
+        kind: impl Into<Cow<'static, str>>,
         namespace: &str,
         name: &str,
         at: SystemTime,
@@ -256,7 +273,7 @@ impl Metrics {
             .as_secs_f64();
         self.resource_last_reconcile
             .get_or_create(&ResourceLabels {
-                kind,
+                kind: kind.into(),
                 namespace: namespace.to_string(),
                 name: name.to_string(),
             })
@@ -264,9 +281,9 @@ impl Metrics {
     }
 
     /// A resource left the cluster: drop its per-resource series.
-    pub fn resource_gone(&self, kind: &'static str, namespace: &str, name: &str) {
+    pub fn resource_gone(&self, kind: impl Into<Cow<'static, str>>, namespace: &str, name: &str) {
         self.resource_last_reconcile.remove(&ResourceLabels {
-            kind,
+            kind: kind.into(),
             namespace: namespace.to_string(),
             name: name.to_string(),
         });
@@ -309,9 +326,9 @@ impl Metrics {
     }
 
     /// A controller's watch stream reported an error that was not a reconcile failure.
-    pub fn stream_error(&self, kind: &'static str) {
+    pub fn stream_error(&self, kind: impl Into<Cow<'static, str>>) {
         self.controller_stream_errors
-            .get_or_create(&KindLabels { kind })
+            .get_or_create(&KindLabels { kind: kind.into() })
             .inc();
     }
 }
