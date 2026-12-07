@@ -96,6 +96,10 @@ jobs:
         with:
           context: .
           platforms: linux/${{ matrix.arch }}
+          # No provenance or SBOM attestations: they show up in the manifest list as
+          # `unknown/unknown` platforms and confuse anyone inspecting the tag.
+          provenance: false
+          sbom: false
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
       - run: |
           mkdir -p /tmp/digests
