@@ -5,6 +5,8 @@ set -eu
 tag="${1:?usage: check-release.sh vX.Y.Z}"
 case "$tag" in v[0-9]*) ;; *) echo "tag $tag is not vX.Y.Z"; exit 1 ;; esac
 version="${tag#v}"
+# A stale Cargo.lock fails the --locked release build; catch it here first.
+cargo metadata --locked --format-version 1 >/dev/null || { echo "Cargo.lock is out of date: run cargo metadata and commit it"; exit 1; }
 workspace=$(cargo metadata --no-deps --format-version 1 \
   | jq -r '.packages[] | select(.name == "unifi-operator") | .version')
 chart=$(awk '$1 == "version:" {print $2}' charts/unifi-operator/Chart.yaml)
