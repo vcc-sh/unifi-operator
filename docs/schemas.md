@@ -38,9 +38,12 @@ follow, including the `managementPolicies` values and the `…Ref` fields.
 
 **JetBrains (IntelliJ, GoLand, RustRover, PyCharm) with the Kubernetes plugin.** The plugin
 reads CRD manifests directly: Settings → Build, Execution, Deployment → Kubernetes → Schemas →
-**+** → URL → `https://vcc-sh.github.io/unifi-operator/crds.yaml`. A downloaded copy of that file works too. Do not point it at
-the chart's `templates/crds.yaml`: that one still carries Helm directives and does not parse.
-Files whose `apiVersion` and `kind` match a CRD then get completion and validation.
+**+** → URL → `https://vcc-sh.github.io/unifi-operator/crds.yaml`. A downloaded copy of that file works too.
+Files whose `apiVersion` and `kind` match a CRD then get completion and validation, with no
+per-file comment. Two things that do not work in that slot, although the plugin shows a check
+mark for any URL it can fetch: the JSON schemas above (the list wants CRDs, not schemas; the
+schemas go under JSON Schema Mappings with a file glob) and the chart's `templates/crds.yaml`,
+which still carries Helm directives and does not parse.
 
 ## Validation in CI
 
