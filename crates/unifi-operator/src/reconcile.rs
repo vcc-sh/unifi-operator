@@ -6,11 +6,12 @@
 //! or only report, as `spec.managementPolicies` allows. The outcome lands in `status`.
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap},
     fmt::Debug,
     future::Future,
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant, SystemTime},
 };
 
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -19,7 +20,7 @@ use futures::StreamExt;
 use kube::{
     Api, CustomResourceExt, Resource, ResourceExt,
     api::{Patch, PatchParams},
-    core::NamespaceResourceScope,
+    core::{DynamicObject, NamespaceResourceScope},
     runtime::{
         Controller, controller,
         controller::Action,
@@ -42,12 +43,16 @@ use crate::{
         ProviderConfig, ProviderConfigRef, Reason, merge_conditions,
     },
     kinds::{AclRule, FirewallPolicy, FirewallZone, KubeResolver, Network, TrafficMatchingList},
+    metrics::{ExternalAction, Metrics, ReconcileOutcome},
     provider::Providers,
     refs::{RefKind, diff, kind_for, references, resolve_refs},
     secrets::{KubeSecretResolver, Sensitive, resolve_secret_refs},
 };
 
-#[derive(Debug, thiserror::Error)]
+/// The `IntoStaticStr` form (snake_case variant name) is the `reason` label of
+/// `unifi_operator_reconcile_errors_total`: a public contract, so variants are renamed with care.
+#[derive(Debug, thiserror::Error, strum::IntoStaticStr)]
+#[strum(serialize_all = "snake_case")]
 pub enum Error {
     #[error("kubernetes: {0}")]
     Kube(#[from] kube::Error),
@@ -87,6 +92,7 @@ pub struct Context {
     pub kube: kube::Client,
     pub providers: Providers,
     pub default_poll: Duration,
+    pub metrics: Arc<Metrics>,
     /// Consecutive failures per object, for [`error_policy`]'s backoff. Never held across an
     /// await, hence a plain mutex.
     failures: Mutex<HashMap<String, u32>>,
@@ -94,10 +100,12 @@ pub struct Context {
 
 impl Context {
     pub fn new(kube: kube::Client, default_poll: Duration) -> Self {
+        let metrics = Metrics::new();
         Self {
             kube,
-            providers: Providers::default(),
+            providers: Providers::new(metrics.clone()),
             default_poll,
+            metrics,
             failures: Mutex::new(HashMap::new()),
         }
     }
@@ -201,6 +209,48 @@ pub fn uuid(external: &str) -> Result<Uuid, Error> {
     namespace = %obj.namespace().unwrap_or_default(),
 ))]
 pub async fn reconcile<K: External>(obj: Arc<K>, ctx: Arc<Context>) -> Result<Action, Error> {
+    let started = Instant::now();
+    let result = reconcile_inner::<K>(obj.clone(), ctx.clone()).await;
+    let kind = K::kind(&());
+    let namespace = obj.namespace().unwrap_or_default();
+    let name = obj.name_any();
+    let outcome = match &result {
+        Ok(Reconciled::Paused(_)) => ReconcileOutcome::Paused,
+        Ok(Reconciled::Done(_)) => {
+            ctx.metrics
+                .resource_reconciled(kind.clone(), &namespace, &name, SystemTime::now());
+            ReconcileOutcome::Ok
+        }
+        Ok(Reconciled::Gone(_)) => {
+            ctx.metrics.resource_gone(kind.clone(), &namespace, &name);
+            ReconcileOutcome::Ok
+        }
+        Err(_) => ReconcileOutcome::Error,
+    };
+    ctx.metrics.reconciled(kind, outcome, started.elapsed());
+    result.map(Reconciled::into_action)
+}
+
+/// How a reconcile ended, for the metrics the wrapper records.
+#[derive(Debug)]
+enum Reconciled {
+    /// The resource is paused; nothing was checked.
+    Paused(Action),
+    /// Applied: the resource exists and was brought in line (or found in line).
+    Done(Action),
+    /// The resource is leaving the cluster: cleanup ran, or it vanished under the finalizer.
+    Gone(Action),
+}
+
+impl Reconciled {
+    fn into_action(self) -> Action {
+        match self {
+            Self::Paused(a) | Self::Done(a) | Self::Gone(a) => a,
+        }
+    }
+}
+
+async fn reconcile_inner<K: External>(obj: Arc<K>, ctx: Arc<Context>) -> Result<Reconciled, Error> {
     let namespace = obj.namespace().unwrap_or_default();
     let api: Api<K> = Api::namespaced(ctx.kube.clone(), &namespace);
     let paused = obj
@@ -216,9 +266,10 @@ pub async fn reconcile<K: External>(obj: Arc<K>, ctx: Arc<Context>) -> Result<Ac
             "reconciliation paused",
         )];
         write_managed_status(&api, &obj, None, obj.external_name(), conditions).await?;
-        return Ok(Action::await_change());
+        return Ok(Reconciled::Paused(Action::await_change()));
     }
 
+    let deleting = obj.meta().deletion_timestamp.is_some();
     let result = finalizer(&api, FINALIZER, obj.clone(), |event| {
         let ctx = ctx.clone();
         let api = api.clone();
@@ -249,7 +300,7 @@ pub async fn reconcile<K: External>(obj: Arc<K>, ctx: Arc<Context>) -> Result<Ac
     .await;
 
     let key = format!("{}/{namespace}/{}", K::kind(&()), obj.name_any());
-    let outcome = finalizer_outcome(result);
+    let outcome = finalizer_outcome(result, deleting);
     if outcome.is_ok() {
         ctx.failures.lock().remove(&key);
     }
@@ -258,17 +309,22 @@ pub async fn reconcile<K: External>(obj: Arc<K>, ctx: Arc<Context>) -> Result<Ac
 
 /// The finalizer wrapper's result as ours. A 404 while adding or removing the finalizer means
 /// the object was deleted under us (two reconciles race on a delete, and a rename is a delete
-/// plus a create); its deletion was the point, so that is not a failure.
-fn finalizer_outcome(result: Result<Action, finalizer::Error<Error>>) -> Result<Action, Error> {
+/// plus a create); its deletion was the point, so that is not a failure, and the object is
+/// gone either way.
+fn finalizer_outcome(
+    result: Result<Action, finalizer::Error<Error>>,
+    deleting: bool,
+) -> Result<Reconciled, Error> {
     match result {
-        Ok(action) => Ok(action),
+        Ok(action) if deleting => Ok(Reconciled::Gone(action)),
+        Ok(action) => Ok(Reconciled::Done(action)),
         Err(finalizer::Error::ApplyFailed(e) | finalizer::Error::CleanupFailed(e)) => Err(e),
         Err(
             finalizer::Error::AddFinalizer(kube::Error::Api(r))
             | finalizer::Error::RemoveFinalizer(kube::Error::Api(r)),
         ) if r.is_not_found() => {
             debug!("object gone before its finalizer was updated");
-            Ok(Action::await_change())
+            Ok(Reconciled::Gone(Action::await_change()))
         }
         Err(other) => Err(Error::Finalizer(other.to_string())),
     }
@@ -384,6 +440,8 @@ async fn apply<K: External>(api: &Api<K>, obj: &K, ctx: &Context) -> Result<Acti
                 Error::Invalid("console returned a created object without an id".into())
             })?;
             info!(external = %id, "created");
+            ctx.metrics
+                .external_action(K::kind(&()), ExternalAction::Create);
             annotate(
                 api,
                 &name,
@@ -413,6 +471,8 @@ async fn apply<K: External>(api: &Api<K>, obj: &K, ctx: &Context) -> Result<Acti
         Step::Update { id, drift } => {
             let updated = K::update(&cx, &id, desired.to_value()).await?;
             info!(external = %id, fields = ?drift, "updated");
+            ctx.metrics
+                .external_action(K::kind(&()), ExternalAction::Update);
             let remaining = diff(&desired, &updated);
             conditions.push(ready());
             conditions.push(if remaining.is_empty() {
@@ -460,7 +520,11 @@ async fn cleanup<K: External>(obj: &K, ctx: &Context) -> Result<Action, Error> {
             .context(&ctx.kube, &namespace, &obj.provider_config_ref().name)
             .await?;
         match K::delete(&cx, &id).await? {
-            Deletion::Deleted => info!(external = %id, "deleted from console"),
+            Deletion::Deleted => {
+                info!(external = %id, "deleted from console");
+                ctx.metrics
+                    .external_action(K::kind(&()), ExternalAction::Delete);
+            }
             Deletion::AlreadyGone => debug!(external = %id, "already gone from console"),
         }
     } else {
@@ -563,6 +627,7 @@ pub fn error_policy<K: External>(obj: Arc<K>, err: &Error, ctx: Arc<Context>) ->
         *n
     };
     let delay = retry_delay(err, attempts);
+    ctx.metrics.reconcile_error(K::kind(&()), err);
     warn!(kind = K::kind(&()).as_ref(), name = obj.name_any(), attempts, error = %err, retry_in_s = delay.as_secs(), "reconcile failed");
     Action::requeue(delay)
 }
@@ -720,6 +785,37 @@ pub fn referenced_kinds<K: ManagedResource>() -> Vec<RefKind> {
     out
 }
 
+/// Log one item of a controller's output stream and record what the metrics need from it.
+///
+/// `ObjectNotFound` is a requeue that outlived its object (a resource deleted inside its poll
+/// interval, or whose finalizer was removed by hand): not an error, but the last chance to drop
+/// the object's series, which `gone` does. Anything else that is not a reconcile failure is a
+/// stream error.
+pub(crate) fn observe_stream_item<K, E>(
+    metrics: &Metrics,
+    kind: impl Into<Cow<'static, str>>,
+    item: &Result<(ObjectRef<K>, Action), controller::Error<Error, E>>,
+    gone: impl FnOnce(&ObjectRef<DynamicObject>),
+) where
+    K: Resource,
+    K::DynamicType: Debug,
+    E: std::error::Error,
+{
+    match item {
+        Ok((obj, action)) => debug!(object = %obj, ?action, "reconciled"),
+        // Already logged by the error policy with the retry delay.
+        Err(e @ controller::Error::ReconcilerFailed(..)) => debug!(error = %e, "reconcile failed"),
+        Err(controller::Error::ObjectNotFound(obj)) => {
+            debug!(object = %obj, "object gone before its requeue");
+            gone(obj);
+        }
+        Err(e) => {
+            metrics.stream_error(kind);
+            warn!(error = %e, "controller error")
+        }
+    }
+}
+
 /// Resources in `store` that reference `(kind, name)` in `namespace`.
 fn dependents<K: ManagedResource>(
     store: &Store<K>,
@@ -777,6 +873,7 @@ where
     let referenced = referenced_kinds::<K>();
     info!(kind = K::kind(&()).as_ref(), ?referenced, "watching");
     let mut controller = Controller::new(api, watcher::Config::default());
+    ctx.metrics.register_store(controller.store());
     for kind in referenced {
         controller = match kind {
             RefKind::Network => watch_referenced::<K, Network>(controller, &ctx.kube, kind),
@@ -808,17 +905,20 @@ where
                 .collect::<Vec<_>>()
         },
     );
+    let metrics = ctx.metrics.clone();
     controller
         .graceful_shutdown_on(shutdown.cancelled_owned())
         .run(reconcile::<K>, error_policy::<K>, ctx)
-        .for_each(|outcome| async move {
-            match outcome {
-                Ok((obj, action)) => debug!(object = %obj, ?action, "reconciled"),
-                // Already logged by the error policy with the retry delay.
-                Err(e @ controller::Error::ReconcilerFailed(..)) => {
-                    debug!(error = %e, "reconcile failed")
-                }
-                Err(e) => warn!(error = %e, "controller error"),
+        .for_each(|outcome| {
+            let metrics = metrics.clone();
+            async move {
+                observe_stream_item(&metrics, K::kind(&()), &outcome, |gone| {
+                    metrics.resource_gone(
+                        K::kind(&()),
+                        gone.namespace.as_deref().unwrap_or_default(),
+                        &gone.name,
+                    )
+                });
             }
         })
         .await;
@@ -826,9 +926,84 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::io;
+
     use serde_json::json;
 
     use super::*;
+
+    /// A `Context` on a client that never connects (nothing in these tests talks to a cluster).
+    fn offline_context() -> Arc<Context> {
+        let config = kube::Config::new("http://127.0.0.1:1".parse().expect("literal url"));
+        let kube = kube::Client::try_from(config).expect("offline client");
+        Arc::new(Context::new(kube, Duration::from_secs(300)))
+    }
+
+    #[tokio::test]
+    async fn a_requeue_for_a_deleted_object_is_not_a_stream_error() {
+        let ctx = offline_context();
+        ctx.metrics
+            .resource_reconciled("FirewallZone", "unifi", "iot", SystemTime::now());
+        let gone: Result<(ObjectRef<FirewallZone>, Action), controller::Error<Error, io::Error>> =
+            Err(controller::Error::ObjectNotFound(Box::new(
+                ObjectRef::<FirewallZone>::new("iot")
+                    .within("unifi")
+                    .erase(),
+            )));
+        observe_stream_item(&ctx.metrics, "FirewallZone", &gone, |r| {
+            ctx.metrics.resource_gone(
+                "FirewallZone",
+                r.namespace.as_deref().unwrap_or_default(),
+                &r.name,
+            )
+        });
+        let out = ctx.metrics.encode().unwrap();
+        assert!(!out.contains("controller_stream_errors_total{"), "{out}");
+        assert!(!out.contains(r#"name="iot""#), "{out}");
+
+        let broken: Result<(ObjectRef<FirewallZone>, Action), controller::Error<Error, io::Error>> =
+            Err(controller::Error::QueueError(io::Error::other(
+                "watch broke",
+            )));
+        observe_stream_item(&ctx.metrics, "FirewallZone", &broken, |_| {
+            panic!("a stream error names no object")
+        });
+        let out = ctx.metrics.encode().unwrap();
+        assert!(
+            out.contains(r#"unifi_operator_controller_stream_errors_total{kind="FirewallZone"} 1"#),
+            "{out}"
+        );
+    }
+
+    #[tokio::test]
+    async fn error_policy_counts_one_error_per_call() {
+        let ctx = offline_context();
+        let zone: Arc<FirewallZone> = Arc::new(
+            serde_json::from_value(json!({
+                "apiVersion": "network.unifi.vcc.sh/v1alpha1", "kind": "FirewallZone",
+                "metadata": {"name": "lab", "namespace": "unifi", "uid": "lab"},
+                "spec": {"forProvider": {"name": "lab", "networkRefs": []}}
+            }))
+            .expect("valid zone"),
+        );
+        let err = Error::Provider("down".into());
+        error_policy::<FirewallZone>(zone.clone(), &err, ctx.clone());
+        let out = ctx.metrics.encode().unwrap();
+        assert!(
+            out.contains(
+                r#"unifi_operator_reconcile_errors_total{kind="FirewallZone",reason="provider"} 1"#
+            ),
+            "{out}"
+        );
+        error_policy::<FirewallZone>(zone, &err, ctx.clone());
+        let out = ctx.metrics.encode().unwrap();
+        assert!(
+            out.contains(
+                r#"unifi_operator_reconcile_errors_total{kind="FirewallZone",reason="provider"} 2"#
+            ),
+            "{out}"
+        );
+    }
 
     fn policies(list: &[ManagementPolicy]) -> ManagementPolicies {
         ManagementPolicies(list.to_vec())
@@ -869,14 +1044,30 @@ mod tests {
             )
         };
         let gone = || api("NotFound", 404);
-        assert!(finalizer_outcome(Err(finalizer::Error::RemoveFinalizer(gone()))).is_ok());
-        assert!(finalizer_outcome(Err(finalizer::Error::AddFinalizer(gone()))).is_ok());
+        assert!(matches!(
+            finalizer_outcome(Err(finalizer::Error::RemoveFinalizer(gone())), false),
+            Ok(Reconciled::Gone(_))
+        ));
+        assert!(matches!(
+            finalizer_outcome(Err(finalizer::Error::AddFinalizer(gone())), false),
+            Ok(Reconciled::Gone(_))
+        ));
+        assert!(matches!(
+            finalizer_outcome(Ok(Action::await_change()), true),
+            Ok(Reconciled::Gone(_))
+        ));
+        assert!(matches!(
+            finalizer_outcome(Ok(Action::await_change()), false),
+            Ok(Reconciled::Done(_))
+        ));
         let conflict = api("Conflict", 409);
-        let err = finalizer_outcome(Err(finalizer::Error::RemoveFinalizer(conflict))).unwrap_err();
+        let err =
+            finalizer_outcome(Err(finalizer::Error::RemoveFinalizer(conflict)), false).unwrap_err();
         assert!(matches!(err, Error::Finalizer(_)), "{err}");
-        let err = finalizer_outcome(Err(finalizer::Error::CleanupFailed(Error::Provider(
-            "x".into(),
-        ))))
+        let err = finalizer_outcome(
+            Err(finalizer::Error::CleanupFailed(Error::Provider("x".into()))),
+            false,
+        )
         .unwrap_err();
         assert!(matches!(err, Error::Provider(_)), "{err}");
     }

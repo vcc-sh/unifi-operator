@@ -39,6 +39,11 @@ kubectl -n unifi-system get pods
 kubectl get crds | grep unifi.vcc.sh
 ```
 
+The pod is Ready once every controller is running. Its metrics are a port-forward away
+(`kubectl -n unifi-system port-forward svc/unifi-operator 8080` then
+`curl localhost:8080/metrics`); [metrics](metrics.md) covers the ServiceMonitor, dashboard and
+alerts the chart can install.
+
 ## 2. Connect a console
 
 ### Create an API key

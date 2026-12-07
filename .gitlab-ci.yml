@@ -56,6 +56,15 @@ check::helm:
   script:
     - helm lint charts/unifi-operator
     - helm template unifi-operator charts/unifi-operator > /dev/null
+    # With every monitoring object on: the templates render and the dashboard ConfigMap still
+    # carries valid JSON after Helm's indentation.
+    - apk add --no-cache python3 py3-yaml
+    - >-
+      helm template unifi-operator charts/unifi-operator
+      --set monitoring.serviceMonitor.enabled=true
+      --set monitoring.dashboard.enabled=true
+      --set monitoring.prometheusRule.enabled=true > /tmp/all.yaml
+    - python3 scripts/check-dashboard.py /tmp/all.yaml
 
 # A release tag must name the version the workspace and the chart carry.
 check::release:

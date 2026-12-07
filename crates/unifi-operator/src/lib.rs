@@ -12,9 +12,11 @@
 //! - [`import`]: turns a `unifictl export` directory into resources that adopt the console's objects.
 
 pub mod crd;
+pub mod http;
 pub mod import;
 pub mod kinds;
 pub mod logging;
+pub mod metrics;
 pub mod provider;
 pub mod reconcile;
 pub mod refs;

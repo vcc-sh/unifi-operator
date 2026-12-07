@@ -17,6 +17,7 @@ flowchart LR
         SEC["Secret<br/>API key, passphrases"]
         PC["ProviderConfig"]
         OP["unifi-operator<br/>one controller per kind"]
+        PR["Prometheus / Grafana"]
     end
     C["UniFi console<br/>Integration API"]
     X["unifictl export"]
@@ -27,9 +28,13 @@ flowchart LR
     CR --> OP
     PC --> OP
     SEC -. read at reconcile .-> OP
+    OP -. "/metrics" .-> PR
     OP <-- "GET / POST / PUT / DELETE" --> C
     C -. "YAML, one file per object" .-> X --> I -. "resources that adopt" .-> M
 ```
+
+The operator also serves `/metrics`, `/healthz` and `/readyz` on one HTTP port; the chart can
+install a ServiceMonitor, a Grafana dashboard and alert rules for it ([metrics](metrics.md)).
 
 **Custom resources** are the desired state. Each managed kind has the same shape, borrowed from
 Crossplane so that habits and tooling carry over:

@@ -1,6 +1,6 @@
 //! `unifi-operator`: run the controllers, or print the CRDs.
 
-use std::{sync::Arc, time::Duration};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use anyhow::{Context as _, Result};
 use clap::{Args, Parser, Subcommand};
@@ -11,6 +11,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use tracing::{Instrument, debug, error, info, info_span, warn};
 use unifi_operator::{
+    http::{self, Readiness},
     kinds::{
         self, AclRule, AclRuleOrdering, DnsPolicy, FirewallPolicy, FirewallPolicyOrdering,
         FirewallZone, Network, TrafficMatchingList, WifiBroadcast,
@@ -59,6 +60,9 @@ enum Command {
             value_parser = humantime::parse_duration
         )]
         poll_interval: Duration,
+        /// Address for `/metrics`, `/healthz` and `/readyz`.
+        #[arg(long, env = "UNIFI_OPERATOR_HTTP_ADDR", default_value = "0.0.0.0:8080")]
+        http_addr: SocketAddr,
     },
     /// Print the CustomResourceDefinitions as a multi-document YAML stream.
     Crds,
@@ -84,13 +88,39 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
-        Command::Run { poll_interval } => {
+        Command::Run {
+            poll_interval,
+            http_addr,
+        } => {
             let kube = kube::Client::try_default()
                 .await
                 .context("connect to the Kubernetes API")?;
             let ctx = Arc::new(Context::new(kube, poll_interval));
             let shutdown = CancellationToken::new();
+            // The server outlives the controllers: it stops on its own token, cancelled by the
+            // supervisor once everything else has drained, so a scrape or probe during the
+            // drain still gets an answer (`/readyz` already says 503).
+            let http_shutdown = CancellationToken::new();
+            let readiness = Readiness::default();
             let mut tasks = JoinSet::new();
+
+            // Bound before the controllers start so a bad address or a busy port is a plain
+            // startup error rather than a half-running operator.
+            let listener = http::bind(http_addr).await?;
+            let metrics = ctx.metrics.clone();
+            let ready = readiness.clone();
+            let token = http_shutdown.clone();
+            tasks.spawn(
+                async move {
+                    if let Err(e) = http::serve_on(listener, metrics, ready, token).await {
+                        error!(error = %e, "http server failed");
+                    }
+                    Outcome::ControllerEnded {
+                        kind: "http".into(),
+                    }
+                }
+                .instrument(info_span!("http")),
+            );
 
             let mut term = signal(SignalKind::terminate()).context("install SIGTERM handler")?;
             let mut int = signal(SignalKind::interrupt()).context("install SIGINT handler")?;
@@ -126,8 +156,9 @@ async fn main() -> Result<()> {
             spawn_controller::<AclRule>(&mut tasks, &ctx, &shutdown);
             spawn_controller::<AclRuleOrdering>(&mut tasks, &ctx, &shutdown);
             spawn_controller::<TrafficMatchingList>(&mut tasks, &ctx, &shutdown);
+            readiness.ready();
 
-            supervise(tasks, shutdown).await
+            supervise(tasks, shutdown, http_shutdown, readiness).await
         }
     }
 }
@@ -154,11 +185,21 @@ fn spawn_controller<K: External>(
 
 /// Wait for the tasks. A signal starts a graceful shutdown; a controller ending before one
 /// started is a fault that also starts the shutdown and makes the process exit non-zero, so
-/// Kubernetes restarts it instead of leaving a half-running operator.
-async fn supervise(mut tasks: JoinSet<Outcome>, shutdown: CancellationToken) -> Result<()> {
+/// Kubernetes restarts it instead of leaving a half-running operator. `/readyz` goes to 503 the
+/// moment shutdown starts; the HTTP server itself is the last task stopped, once only it is left.
+async fn supervise(
+    mut tasks: JoinSet<Outcome>,
+    shutdown: CancellationToken,
+    http_shutdown: CancellationToken,
+    readiness: Readiness,
+) -> Result<()> {
     let mut fault = false;
     loop {
         let next = if shutdown.is_cancelled() {
+            // Every other task observes `shutdown`, so the one task left is the server.
+            if tasks.len() == 1 {
+                http_shutdown.cancel();
+            }
             match tokio::time::timeout(DRAIN_TIMEOUT, tasks.join_next()).await {
                 Ok(next) => next,
                 Err(_elapsed) => {
@@ -179,6 +220,7 @@ async fn supervise(mut tasks: JoinSet<Outcome>, shutdown: CancellationToken) -> 
         match result {
             Ok(Outcome::Signal) => {
                 info!("shutdown signal received; finishing in-flight reconciles");
+                readiness.not_ready();
                 shutdown.cancel();
             }
             Ok(Outcome::ControllerEnded { kind }) if shutdown.is_cancelled() => {
@@ -187,11 +229,13 @@ async fn supervise(mut tasks: JoinSet<Outcome>, shutdown: CancellationToken) -> 
             Ok(Outcome::ControllerEnded { kind }) => {
                 error!(kind, "controller stopped unexpectedly; shutting down");
                 fault = true;
+                readiness.not_ready();
                 shutdown.cancel();
             }
             Err(join) => {
                 error!(error = %join, "controller task failed; shutting down");
                 fault = true;
+                readiness.not_ready();
                 shutdown.cancel();
             }
         }
