@@ -1,4 +1,5 @@
-//! One error type over the generated client's, with the console's error body decoded.
+//! One error type for building a client and calling the API, with the console's error body
+//! decoded.
 
 use std::{
     fmt,
@@ -6,7 +7,6 @@ use std::{
 };
 
 use bytes::Bytes;
-use progenitor_client::ResponseValue;
 use reqwest::{StatusCode, header::HeaderMap};
 
 use crate::types::ErrorMessage;
@@ -40,6 +40,11 @@ pub enum Error {
     /// The request did not complete.
     #[error("transport: {0}")]
     Transport(#[source] reqwest::Error),
+    /// A layer of the HTTP middleware stack failed the request itself. Failures the retry layer
+    /// passes on (after retrying or not) are reported as what they were, e.g.
+    /// [`Error::Transport`], never as this.
+    #[error("middleware: {0}")]
+    Middleware(#[source] Box<dyn std::error::Error + Send + Sync>),
     /// A success response did not match the documented schema.
     #[error("response does not match the API document: {1}")]
     Decode(Bytes, #[source] serde_json::Error),
@@ -82,6 +87,7 @@ impl fmt::Debug for Error {
                 .field("echoed", echoed)
                 .finish(),
             Error::Transport(e) => f.debug_tuple("Transport").field(e).finish(),
+            Error::Middleware(e) => f.debug_tuple("Middleware").field(e).finish(),
             Error::Decode(body, source) => f
                 .debug_struct("Decode")
                 .field("body_len", &body.len())
@@ -117,7 +123,11 @@ impl Error {
         match self {
             Error::Api { status, .. } | Error::Unexpected { status, .. } => Some(*status),
             Error::Transport(e) => e.status(),
-            _ => None,
+            Error::InvalidRequest(_)
+            | Error::Pagination { .. }
+            | Error::Middleware(_)
+            | Error::Decode(..)
+            | Error::Config(_) => None,
         }
     }
 
@@ -143,7 +153,12 @@ impl Error {
     pub fn retry_after(&self) -> Option<Duration> {
         match self {
             Error::Api { retry_after, .. } | Error::Unexpected { retry_after, .. } => *retry_after,
-            _ => None,
+            Error::InvalidRequest(_)
+            | Error::Pagination { .. }
+            | Error::Transport(_)
+            | Error::Middleware(_)
+            | Error::Decode(..)
+            | Error::Config(_) => None,
         }
     }
 
@@ -169,25 +184,19 @@ impl Error {
         }
     }
 
-    pub(crate) async fn from_generated<E>(err: progenitor_client::Error<E>) -> Self {
-        use progenitor_client::Error as G;
+    /// A failure from the middleware stack. The retry layer wraps every failure it passes on in
+    /// a [`RetryError`](reqwest_retry::RetryError); that wrapper is removed (the retry count is
+    /// dropped) so transport failures stay [`Error::Transport`].
+    pub(crate) fn from_middleware(err: reqwest_middleware::Error) -> Self {
         match err {
-            G::InvalidRequest(s) | G::Custom(s) => Error::InvalidRequest(s),
-            G::CommunicationError(e) | G::InvalidUpgrade(e) | G::ResponseBodyError(e) => {
-                Error::Transport(e)
-            }
-            G::InvalidResponsePayload(bytes, e) => Error::Decode(bytes, e),
-            G::ErrorResponse(rv) => Error::Unexpected {
-                status: rv.status(),
-                body: String::new(),
-                retry_after: retry_after(rv.headers()),
-            },
-            G::UnexpectedResponse(response) => {
-                let status = response.status();
-                let retry_after = retry_after(response.headers());
-                match response.bytes().await {
-                    Ok(body) => Error::from_response(status, retry_after, body),
-                    Err(e) => Error::Transport(e),
+            reqwest_middleware::Error::Reqwest(e) => Error::Transport(e),
+            reqwest_middleware::Error::Middleware(e) => {
+                match e.downcast::<reqwest_retry::RetryError>() {
+                    Ok(
+                        reqwest_retry::RetryError::WithRetries { err, .. }
+                        | reqwest_retry::RetryError::Error(err),
+                    ) => Error::from_middleware(err),
+                    Err(e) => Error::Middleware(e.into()),
                 }
             }
         }
@@ -196,7 +205,7 @@ impl Error {
 
 /// `Retry-After` as a wait: either a number of seconds or an HTTP date (RFC 9110 §10.2.3); a
 /// date already past is a zero wait.
-fn retry_after(headers: &HeaderMap) -> Option<Duration> {
+pub(crate) fn retry_after(headers: &HeaderMap) -> Option<Duration> {
     let value = headers
         .get(reqwest::header::RETRY_AFTER)?
         .to_str()
@@ -209,27 +218,18 @@ fn retry_after(headers: &HeaderMap) -> Option<Duration> {
     Some(at.duration_since(SystemTime::now()).unwrap_or_default())
 }
 
-/// Turns a generated `send()` future into a [`Result`] over the response body.
-///
-/// ```ignore
-/// let page = client.raw().get_firewall_zones().site_id(site).send().api().await?;
-/// ```
-pub trait ApiResponse<T> {
-    fn api(self) -> impl Future<Output = Result<T>> + Send;
-}
-
-impl<T, E, F> ApiResponse<T> for F
-where
-    F: Future<Output = std::result::Result<ResponseValue<T>, progenitor_client::Error<E>>> + Send,
-    T: Send,
-    E: Send,
-{
-    async fn api(self) -> Result<T> {
-        match self.await {
-            Ok(value) => Ok(value.into_inner()),
-            Err(err) => Err(Error::from_generated(err).await),
-        }
-    }
+/// A real transport failure: a connection to a local port nothing listens on.
+#[cfg(test)]
+pub(crate) async fn connect_error() -> reqwest::Error {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .unwrap()
+        .port();
+    reqwest::Client::new()
+        .get(format!("http://127.0.0.1:{port}/"))
+        .send()
+        .await
+        .unwrap_err()
 }
 
 #[cfg(test)]
@@ -291,5 +291,41 @@ mod tests {
         );
         assert!(err.is_rate_limited());
         assert_eq!(err.retry_after(), Some(Duration::from_secs(7)));
+    }
+
+    #[tokio::test]
+    async fn transport_errors_behind_the_retry_layer_stay_transport() {
+        let after_retries = reqwest_middleware::Error::Middleware(
+            reqwest_retry::RetryError::WithRetries {
+                retries: 2,
+                err: reqwest_middleware::Error::Reqwest(connect_error().await),
+            }
+            .into(),
+        );
+        let err = Error::from_middleware(after_retries);
+        assert!(
+            matches!(err, Error::Transport(ref e) if e.is_connect()),
+            "{err:?}"
+        );
+
+        let without_retry = reqwest_middleware::Error::Middleware(
+            reqwest_retry::RetryError::Error(reqwest_middleware::Error::Reqwest(
+                connect_error().await,
+            ))
+            .into(),
+        );
+        let err = Error::from_middleware(without_retry);
+        assert!(
+            matches!(err, Error::Transport(ref e) if e.is_connect()),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn middleware_error_is_reported_as_middleware() {
+        let e = reqwest_middleware::Error::middleware(std::io::Error::other("boom"));
+        let err = Error::from_middleware(e);
+        assert!(err.to_string().starts_with("middleware: "), "{err}");
+        assert!(matches!(err, Error::Middleware(_)), "{err:?}");
     }
 }

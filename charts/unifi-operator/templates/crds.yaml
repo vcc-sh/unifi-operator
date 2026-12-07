@@ -1136,8 +1136,9 @@ spec:
                         nullable: true
                         type: integer
                       passphrase:
-                        description: '`SpecIntegrationWifiWpa2PersonalSecurityConfigurationDetailDtoPassphrase`'
-                        x-kubernetes-preserve-unknown-fields: true
+                        format: password
+                        nullable: true
+                        type: string
                       passphraseSecretRef:
                         description: A key in a Secret in the same namespace.
                         nullable: true
@@ -1194,6 +1195,7 @@ spec:
                                   type: string
                               type: object
                             passphrase:
+                              format: password
                               nullable: true
                               type: string
                             passphraseSecretRef:

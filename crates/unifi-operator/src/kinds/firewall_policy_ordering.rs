@@ -7,7 +7,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use unifi_api::{ApiResponse, types};
+use unifi_api::{op, types};
 use uuid::Uuid;
 
 use crate::{
@@ -63,13 +63,11 @@ fn zone_pair(external: &str) -> Result<(Uuid, Uuid), Error> {
 async fn observe_pair(cx: &ExternalContext, src: Uuid, dst: Uuid) -> Result<Value, Error> {
     let ordering = cx
         .client
-        .raw()
-        .get_firewall_policy_ordering()
-        .site_id(cx.site)
-        .source_firewall_zone_id(src)
-        .destination_firewall_zone_id(dst)
-        .send()
-        .api()
+        .execute(op::GetFirewallPolicyOrdering {
+            site_id: cx.site,
+            source_firewall_zone_id: src,
+            destination_firewall_zone_id: dst,
+        })
         .await?;
     Ok(json!({
         "sourceFirewallZoneId": src,
@@ -114,14 +112,12 @@ impl External for FirewallPolicyOrdering {
             ordered_firewall_policy_ids: body.ordered_firewall_policy_ids,
         };
         cx.client
-            .raw()
-            .update_firewall_policy_ordering()
-            .site_id(cx.site)
-            .source_firewall_zone_id(src)
-            .destination_firewall_zone_id(dst)
-            .body(dto)
-            .send()
-            .api()
+            .execute(op::UpdateFirewallPolicyOrdering {
+                site_id: cx.site,
+                source_firewall_zone_id: src,
+                destination_firewall_zone_id: dst,
+                body: dto,
+            })
             .await?;
         observe_pair(cx, src, dst).await
     }

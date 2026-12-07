@@ -1,26 +1,31 @@
-//! Connection setup: base URL, API key header, TLS options.
+//! Connection setup (base URL, API key header, TLS options, retries, metrics) and the one
+//! request path every operation goes through.
 
 use std::{fmt, str::FromStr, time::Duration};
 
 use expunge::Expunge;
-use progenitor_client::ClientInfo;
 use reqwest::{
-    Url,
-    header::{ACCEPT, HeaderMap, HeaderName, HeaderValue},
+    Method, Url,
+    header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue},
 };
+use reqwest_metered::{Metrics, RouteLabel};
+use reqwest_middleware::ClientWithMiddleware;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::{
-    Result, collect_all,
-    error::{ApiResponse, Error},
-    generated,
+    Operation, Result,
+    error::{Error, retry_after},
+    op,
+    operation::{Decode, Encode},
+    retry::{RetryConfig, stacks},
     types::{ApplicationInfo, SiteOverview},
 };
 
 /// Path prefix under which the console serves the Integration API.
 pub const INTEGRATION_PATH: &str = "/proxy/network/integration";
-/// Request timeout applied when the builder is not given one.
+/// Timeout of one request attempt when the builder is not given one; see
+/// [`ClientBuilder::timeout`].
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
 const API_KEY_HEADER: HeaderName = HeaderName::from_static("x-api-key");
@@ -117,12 +122,14 @@ impl fmt::Display for ConsoleAddress {
     }
 }
 
-/// A connected client. Wraps the generated client with the console's authentication and
-/// exposes the few operations that need no site context; everything else is reached through
-/// [`Client::raw`].
+/// A connected client: the console's base URL and two middleware stacks over one
+/// `reqwest::Client`, one that retries transient failures and one that sends once (for `POST`).
+/// Cloning is cheap and shares the connection pool.
 #[derive(Clone, Debug)]
 pub struct Client {
-    inner: generated::Client,
+    retrying: ClientWithMiddleware,
+    direct: ClientWithMiddleware,
+    base: Url,
 }
 
 impl Client {
@@ -134,33 +141,77 @@ impl Client {
             accept_invalid_certs: false,
             timeout: DEFAULT_TIMEOUT,
             user_agent: concat!("unifi-api/", env!("CARGO_PKG_VERSION")).to_string(),
+            retry: RetryConfig::default(),
+            metrics: None,
         }
-    }
-
-    /// The generated client, for operations not wrapped here.
-    pub fn raw(&self) -> &generated::Client {
-        &self.inner
     }
 
     /// Base URL requests are sent to, including the integration path.
     pub fn base_url(&self) -> &str {
-        self.inner.baseurl()
+        self.base.as_str()
     }
 
-    /// `GET /v1/info`: the Network application version.
+    /// Send one request for `op`: the base URL plus [`Operation::path`] and
+    /// [`Operation::query`], with [`Operation::body`] as JSON.
+    ///
+    /// The generated `path()` interpolates the parameters into the template and `execute`
+    /// splits the result on `/`. That is safe because `build.rs` admits only `Uuid` and `i32`
+    /// path parameters, whose text contains no `/` or reserved character, and panics at build
+    /// time on anything else.
+    /// The metrics route label is the `operationId`, never the URL.
+    ///
+    /// `POST` goes through the stack without retries, so a create is never sent twice by the
+    /// transport; every other method may be retried. A non-success status becomes
+    /// [`Error::Api`] or [`Error::Unexpected`]. A success body is read by the response type's
+    /// [`Decode`](crate::Decode): `()` ignores whatever arrives, and a typed response that does
+    /// not decode, an empty body included, is [`Error::Decode`].
+    pub async fn execute<O: Operation>(&self, op: O) -> Result<O::Response> {
+        let mut url = self.base.clone();
+        let path = op.path();
+        url.path_segments_mut()
+            .map_err(|()| {
+                Error::Config(format!("console address {} cannot carry a path", self.base))
+            })?
+            .pop_if_empty()
+            .extend(path.trim_start_matches('/').split('/'));
+        let query = op.query();
+        if !query.is_empty() {
+            url.query_pairs_mut()
+                .extend_pairs(query.iter().map(|(k, v)| (*k, v.as_str())));
+        }
+        let client = if O::METHOD == Method::POST {
+            &self.direct
+        } else {
+            &self.retrying
+        };
+        let mut request = client
+            .request(O::METHOD, url)
+            .with_extension(RouteLabel(O::ID));
+        if let Some(json) = op.body().encode()? {
+            request = request
+                .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
+                .body(json);
+        }
+        let response = request.send().await.map_err(Error::from_middleware)?;
+        let status = response.status();
+        if !status.is_success() {
+            let retry_after = retry_after(response.headers());
+            let body = response.bytes().await.map_err(Error::Transport)?;
+            return Err(Error::from_response(status, retry_after, body));
+        }
+        let body = response.bytes().await.map_err(Error::Transport)?;
+        O::Response::decode(body)
+    }
+
+    /// The Network application version.
     pub async fn info(&self) -> Result<ApplicationInfo> {
-        self.inner.get_info().send().api().await
+        self.execute(op::GetInfo).await
     }
 
     /// Every site on the console. Most consoles have exactly one.
     pub async fn sites(&self) -> Result<Vec<SiteOverview>> {
-        collect_all(|offset, limit| {
-            self.inner
-                .get_site_overview_page()
-                .offset(offset)
-                .limit(limit)
-                .send()
-                .api()
+        self.collect_all(op::GetSiteOverviewPage {
+            query: Default::default(),
         })
         .await
     }
@@ -202,6 +253,8 @@ pub struct ClientBuilder {
     accept_invalid_certs: bool,
     timeout: Duration,
     user_agent: String,
+    retry: RetryConfig,
+    metrics: Option<Metrics>,
 }
 
 impl ClientBuilder {
@@ -213,7 +266,10 @@ impl ClientBuilder {
         self
     }
 
-    /// Per-request timeout.
+    /// Timeout of one attempt, from connecting to the last byte of the response body. It is not
+    /// a bound on the whole call: a request that is retried (see [`RetryConfig`]) may wait this
+    /// long on every attempt, plus the backoff between them. With the defaults (30 s, two
+    /// retries) one `execute` can take just over 90 s.
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
         self
@@ -222,6 +278,19 @@ impl ClientBuilder {
     /// `User-Agent` header value.
     pub fn user_agent(mut self, value: impl Into<String>) -> Self {
         self.user_agent = value.into();
+        self
+    }
+
+    /// Retries for requests other than `POST`; [`RetryConfig::default`] unless set.
+    pub fn retry(mut self, retry: RetryConfig) -> Self {
+        self.retry = retry;
+        self
+    }
+
+    /// Record every request attempt, retries included, through `metrics` (a handle from
+    /// `reqwest_metered::Families::module`). Without it nothing is recorded.
+    pub fn metrics(mut self, metrics: Metrics) -> Self {
+        self.metrics = Some(metrics);
         self
     }
 
@@ -254,8 +323,11 @@ impl ClientBuilder {
     /// Build on a caller-supplied `reqwest::Client` (custom roots, proxies, tracing). The API
     /// key header is still required: use [`ClientBuilder::default_headers`] when assembling it.
     pub fn build_with(self, http: reqwest::Client) -> Client {
+        let (retrying, direct) = stacks(http, &self.retry, self.metrics.as_ref());
         Client {
-            inner: generated::Client::new_with_client(self.base_url(), http),
+            retrying,
+            direct,
+            base: self.console.0,
         }
     }
 }

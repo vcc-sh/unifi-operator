@@ -9,7 +9,7 @@ A Rust workspace with three crates and a Helm chart:
 
 | Path | Crate / artefact | Notes |
 |---|---|---|
-| `crates/unifi-api` | Library | Client **generated at build time** by progenitor from `crates/unifi-api/specs/` (Ubiquiti's OpenAPI document, vendored unmodified). `build.rs` adjusts the document in memory and adds the `Spec…` twins with `…Ref`/`…SecretRef` fields. Never edit generated code; change `build.rs`. |
+| `crates/unifi-api` | Library | Hand-written transport (`src/client.rs`: `Client::execute`/`collect_all`, retry and metrics middleware) over `types` and one `op::*` struct per operation (named after the `operationId`), both **generated at build time** from `crates/unifi-api/specs/` (Ubiquiti's OpenAPI document, vendored unmodified). `build.rs` (progenitor for `types`, its own generator for `op`, which panics on a document shape it does not handle) adjusts the document in memory and adds the `Spec…` twins with `…Ref`/`…SecretRef` fields. Never edit generated types; change `build.rs`. |
 | `crates/unifictl` | Binary | `info`, `sites`, `export`, `import`. `import` is a thin CLI over `unifi_operator::import`. |
 | `crates/unifi-operator` | Binary + library | CRDs (`crd/`, `kinds/`), controllers (`reconcile.rs`, `provider.rs`), reference and secret resolution (`refs.rs`, `secrets.rs`), the import logic. `unifi-operator crds` prints the CRDs. |
 | `charts/unifi-operator` | Helm chart | `templates/crds.yaml` is **generated** by `scripts/check-crds.sh --write` and checked in CI. |
@@ -35,7 +35,10 @@ for `fmt` only; the code builds on stable 1.91 or later.
 ## Rules that are not obvious from the code
 
 - **Secrets never leave their guard.** Passphrases, pre-shared keys and the API key are
-  `SecretValue`/`ApiKey`/`Sensitive` types that redact on `Debug` and zeroize on drop. Do not
+  `Secret`/`SecretValue`/`ApiKey`/`Sensitive` types that redact on `Debug` and zeroize on drop.
+  `build.rs` types every secret-valued string property of the API document (`passphrase`,
+  pre-shared keys, hotspot passwords) as `unifi_api::Secret`, so no generated type or `op` struct
+  can print one through `Debug`. Do not
   `.expose()` one except to place it in a request body or a file the user explicitly asked for.
   Never log, never put in an error message, never store in `status`.
 - **`forProvider` is the API body.** Do not add fields to the `Spec…` types by hand. A new

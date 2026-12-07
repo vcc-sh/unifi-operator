@@ -54,8 +54,8 @@ This project brings the console into that loop:
 - **Secrets stay secrets.** WiFi passphrases live in Kubernetes Secrets (sealed, external, or
   SOPS-encrypted, your choice) and are read at reconcile time. They never appear in a resource,
   a status, or a log line.
-- **Generated from the source of truth.** The client, the CRD schemas, the field documentation
-  in `kubectl explain` and in your editor all come from Ubiquiti's own OpenAPI document. A new
+- **Generated from the source of truth.** The client's request and response types, the CRD schemas, the field
+  documentation in `kubectl explain` and in your editor all come from Ubiquiti's own OpenAPI document. A new
   Network release is a one-file change.
 
 ## What is in the box
@@ -64,7 +64,7 @@ This project brings the console into that loop:
 |---|---|
 | **unifi-operator** | Ten CRDs (`ProviderConfig` plus nine managed kinds) and their controllers, following [Crossplane](https://www.crossplane.io/) managed-resource conventions: `forProvider`, `managementPolicies`, `deletionPolicy`, `status.atProvider`, external names. Runs on any cluster; Crossplane is not required. |
 | **unifictl** | Command-line companion: `export` a site to a directory of YAML, `import` that export as custom resources, plus `info` and `sites`. |
-| **unifi-api** | Rust client generated from the API document, with a connection builder, one error type that carries `Retry-After`, and pagination. Usable on its own. |
+| **unifi-api** | Rust client over types and per-operation structs generated from the API document, with a connection builder, retries, one error type that carries `Retry-After`, and pagination. Usable on its own. |
 | **Helm chart** | CRDs, RBAC (with aggregation into `view`/`edit`/`admin`), hardened Deployment. |
 
 ## Where to go next

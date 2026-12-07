@@ -2,7 +2,7 @@
 //! constant `acl-rules`.
 
 use serde_json::Value;
-use unifi_api::{ApiResponse, types};
+use unifi_api::{op, types};
 
 use crate::{
     crd::managed::managed_kind,
@@ -36,11 +36,7 @@ impl External for AclRuleOrdering {
     async fn observe(cx: &ExternalContext, _external: &str) -> Result<Option<Value>, Error> {
         let ordering = cx
             .client
-            .raw()
-            .get_acl_rule_ordering()
-            .site_id(cx.site)
-            .send()
-            .api()
+            .execute(op::GetAclRuleOrdering { site_id: cx.site })
             .await?;
         Ok(Some(serde_json::to_value(ordering)?))
     }
@@ -55,12 +51,10 @@ impl External for AclRuleOrdering {
         let body: types::AclRuleOrdering = serde_json::from_value(body)?;
         let updated = cx
             .client
-            .raw()
-            .update_acl_rule_ordering()
-            .site_id(cx.site)
-            .body(body)
-            .send()
-            .api()
+            .execute(op::UpdateAclRuleOrdering {
+                site_id: cx.site,
+                body,
+            })
             .await?;
         Ok(serde_json::to_value(updated)?)
     }

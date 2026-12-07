@@ -1,6 +1,6 @@
 //! `FirewallZone`: A firewall zone grouping networks; policies are written between zones.
 
-use unifi_api::types;
+use unifi_api::{op, types};
 
 use crate::{crd::managed::managed_kind, kinds::crud_external};
 
@@ -17,9 +17,10 @@ managed_kind! {
 crud_external! {
     FirewallZone,
     body: types::CreateOrUpdateFirewallZone,
-    get: get_firewall_zone(firewall_zone_id),
-    create: create_firewall_zone,
-    update: update_firewall_zone,
-    delete: delete_firewall_zone,
-    list: get_firewall_zones,
+    id: firewall_zone_id,
+    get: op::GetFirewallZone,
+    create: op::CreateFirewallZone,
+    update: op::UpdateFirewallZone,
+    delete: op::DeleteFirewallZone,
+    list: op::GetFirewallZones,
 }

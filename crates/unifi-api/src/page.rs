@@ -2,7 +2,7 @@
 
 use std::future::Future;
 
-use crate::{Result, types};
+use crate::{Client, Operation, Paged, Result, types};
 
 /// Largest `limit` the API accepts.
 pub const MAX_PAGE_SIZE: i32 = 200;
@@ -66,19 +66,39 @@ pages! {
     WanOverviewPage => WanOverview,
 }
 
+impl Client {
+    /// Every item of a paged operation: `op` is sent once per page at [`MAX_PAGE_SIZE`], in
+    /// sequence, until `totalCount` items have been seen. Its other parameters (a filter, say)
+    /// are kept on every page.
+    ///
+    /// Every page must echo the offset that was asked for: a console that ignored it would hand
+    /// back the first page again and again, and the result would hold each object several times.
+    /// That is reported as [`Error::Pagination`](crate::Error::Pagination) instead.
+    ///
+    /// ```no_run
+    /// # async fn demo(client: &unifi_api::Client, site_id: uuid::Uuid) -> unifi_api::Result<()> {
+    /// use unifi_api::op;
+    ///
+    /// let info = client.execute(op::GetInfo).await?;
+    /// let zones = client
+    ///     .collect_all(op::GetFirewallZones { site_id, query: Default::default() })
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub async fn collect_all<O>(&self, op: O) -> Result<Vec<<O::Response as Page>::Item>>
+    where
+        O: Operation + Paged + Clone,
+        O::Response: Page,
+    {
+        walk(|offset, limit| self.execute(op.clone().page(offset, limit))).await
+    }
+}
+
 /// Fetch every page. `fetch(offset, limit)` performs one request; pages are requested in
-/// sequence at [`MAX_PAGE_SIZE`] until `totalCount` items have been seen.
-///
-/// Every page must echo the offset that was asked for: a console that ignored it would hand
-/// back the first page again and again, and the result would hold each object several times.
-/// That is reported as [`Error::Pagination`](crate::Error::Pagination) instead.
-///
-/// ```ignore
-/// let zones = collect_all(|offset, limit| {
-///     client.raw().get_firewall_zones().site_id(site).offset(offset).limit(limit).send().api()
-/// }).await?;
-/// ```
-pub async fn collect_all<P, F, Fut>(mut fetch: F) -> Result<Vec<P::Item>>
+/// sequence at [`MAX_PAGE_SIZE`] until `totalCount` items have been seen, and each must echo the
+/// offset it was asked for.
+async fn walk<P, F, Fut>(mut fetch: F) -> Result<Vec<P::Item>>
 where
     P: Page,
     F: FnMut(i32, i32) -> Fut,
@@ -129,7 +149,7 @@ mod tests {
     #[test]
     fn walks_until_total_is_reached() {
         let calls = Arc::new(Mutex::new(Vec::new()));
-        let all: Vec<u32> = block(collect_all(|offset, limit| {
+        let all: Vec<u32> = block(walk(|offset, limit| {
             calls.lock().unwrap().push((offset, limit));
             let items: Vec<u32> = (offset as u32..(offset as u32 + 3).min(7)).collect();
             async move { Ok(Fake(items, offset.into(), 7)) }
@@ -141,15 +161,13 @@ mod tests {
 
     #[test]
     fn stops_on_empty_page_even_if_total_lies() {
-        let all: Vec<u32> =
-            block(collect_all(|_, _| async { Ok(Fake(vec![], 0, 1_000)) })).unwrap();
+        let all: Vec<u32> = block(walk(|_, _| async { Ok(Fake(vec![], 0, 1_000)) })).unwrap();
         assert!(all.is_empty());
     }
 
     #[test]
     fn a_console_that_ignores_the_offset_is_an_error_not_duplicates() {
-        let result: Result<Vec<u32>> =
-            block(collect_all(|_, _| async { Ok(Fake(vec![1, 2, 3], 0, 9)) }));
+        let result: Result<Vec<u32>> = block(walk(|_, _| async { Ok(Fake(vec![1, 2, 3], 0, 9)) }));
         assert!(
             matches!(
                 result,
