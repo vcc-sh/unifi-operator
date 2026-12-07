@@ -89,17 +89,24 @@ string. Resource `namespace` and `name` are Kubernetes names you chose.
 
 `monitoring.dashboard.enabled` installs a ConfigMap holding the **UniFi Operator** dashboard
 (uid `unifi-operator`) for the Grafana sidecar to pick up. It has a data source variable and
-namespace/pod variables, and four rows:
+namespace/pod variables (the operator's own namespace and pod), and four rows. The operator
+works in waves, every resource once per poll interval and little in between, so the panels
+show counts per interval and totals over the selected range rather than per-second rates, and
+anything that should be zero reads as a green 0 rather than "No data".
 
-1. **Console API.** Request rate by operation and status, p50/p95/p99 latency, 429 and retry
-   rates, in-flight requests per provider. A rising 429 rate is the console throttling you
-   (each one fails a reconcile, which comes back after `Retry-After`); retries are 408/5xx and
-   transport failures; a latency step is the console, not the operator.
-2. **Reconciles.** Rate by kind and outcome, p95 duration by kind, errors by reason, and
-   console changes by kind and action. Updates are drift being corrected: a steady stream of
-   them means something else keeps changing the same objects.
-3. **Resources.** Ready counts by kind, a table of the resources that are not Ready right now,
-   provider readiness and the Network application version.
+1. **Console API.** Totals over the range (requests, 429s, transport failures, retries, p95,
+   in flight), requests per interval by operation, non-2xx responses by operation, p50/p95/p99
+   latency and a p95-by-operation table. Any 429 is the console throttling you (each one fails
+   a reconcile, which comes back after `Retry-After`); retries are 408/5xx and transport
+   failures; a latency step is the console, not the operator.
+2. **Reconciles.** Totals over the range (reconciles, failed, paused, console changes, stream
+   errors, p95 duration), reconciles per interval by kind, p95 duration by kind, errors by kind
+   and reason, console changes by kind and action. Updates are drift being corrected: a steady
+   stream of them means something else keeps changing the same objects.
+3. **Resources.** Managed / Ready / not Ready / Unknown counts, provider readiness and the
+   Network application version, Ready per kind, a table of the resources that are not Ready
+   right now, Ready resources over time, and the age of the oldest reconcile per kind (a
+   climbing line is a resource that is no longer being reconciled).
 4. **Pod.** CPU, memory working set, network and container restarts (needs cAdvisor and
    kube-state-metrics series, as in kube-prometheus-stack).
 
@@ -109,7 +116,7 @@ namespace/pod variables, and four rows:
 
 | Alert | Fires when | What it means |
 |---|---|---|
-| `UnifiOperatorDown` (critical) | `up == 0` for 5 m | The pod is not answering scrapes: crashed or not Ready. (A ServiceMonitor your Prometheus does not select produces no `up` series at all, so this alert cannot see it; check the targets page once.) |
+| `UnifiOperatorDown` (critical) | `up == 0`, or no `up` series at all, for 5 m | No successful scrape: the pod crashed or is not Ready, or no target is selected (a ServiceMonitor your Prometheus does not select produces no `up` series, which `absent()` catches). The `job` label is the Service name, the Prometheus Operator's default. |
 | `UnifiOperatorProviderUnavailable` | `provider_ready == 0` for 10 m | The console behind a ProviderConfig has not answered: unreachable, rejecting the API key, or the Secret is missing. Nothing using that provider is being reconciled. |
 | `UnifiOperatorResourcesNotReady` | `resources{condition="Ready",status="false"} > 0` for 30 m | Resources have been `Ready=False` for half an hour. `kubectl get <kind> -A` and the status message say why ([operating](operating.md#troubleshooting)). |
 | `UnifiOperatorReconcileErrors` | any `reconcile_errors_total` rate for 15 m | Reconciles keep failing with the same reason; the `reason` label narrows it, the logs name the resource. |

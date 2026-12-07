@@ -14,7 +14,7 @@ spec:
     matchLabels:
       {{- include "unifi-operator.selectorLabels" . | nindent 6 }}
   namespaceSelector:
-    matchNames: [{{ .Release.Namespace }}]
+    matchNames: [{{ .Release.Namespace | quote }}]
   endpoints:
     - port: http
       path: /metrics

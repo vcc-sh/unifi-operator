@@ -14,13 +14,15 @@ spec:
     - name: unifi-operator
       rules:
         - alert: UnifiOperatorDown
-          expr: up{job={{ include "unifi-operator.fullname" . | quote }}} == 0
+          # `absent` covers a ServiceMonitor this Prometheus does not select, which produces no
+          # `up` series at all rather than a 0.
+          expr: up{job={{ include "unifi-operator.fullname" . | quote }}} == 0 or absent(up{job={{ include "unifi-operator.fullname" . | quote }}})
           for: 5m
           labels:
             severity: critical
           annotations:
             summary: {{ `unifi-operator is not being scraped` | quote }}
-            description: {{ `Prometheus has not scraped {{ $labels.instance }} for 5 minutes.` | quote }}
+            description: {{ `Prometheus has had no successful scrape of the operator for 5 minutes: the pod is down or not Ready, or no target is selected.` | quote }}
         - alert: UnifiOperatorProviderUnavailable
           expr: unifi_operator_provider_ready == 0
           for: 10m
