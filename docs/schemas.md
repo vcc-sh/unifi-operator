@@ -5,7 +5,7 @@ Every build publishes the CRDs and a JSON schema per kind next to this site:
 | File | Use |
 |---|---|
 | [`crds.yaml`](crds.yaml) | The CustomResourceDefinitions, as the chart installs them. |
-| `schemas/unifi.homelab.dev/<kind>_<version>.json` ([index](schemas/index.json)) | One schema per kind, in the layout kubeconform and kubectl-validate expect. |
+| `schemas/<group>/<kind>_<version>.json` ([index](schemas/index.json)) | One schema per kind, in the layout kubeconform and kubectl-validate expect. |
 | [`schemas/all.json`](schemas/all.json) | One schema that matches any kind by `apiVersion` and `kind`, for editors that take a schema per file glob. |
 
 The schemas are the CRD schemas with the manifest envelope added (`apiVersion`, `kind`,
@@ -30,7 +30,7 @@ server's own `yaml.schemas` setting takes the same map):
 or per file, as the first line:
 
 ```yaml
-# yaml-language-server: $schema=SITE_URL/schemas/unifi.homelab.dev/network_v1alpha1.json
+# yaml-language-server: $schema=SITE_URL/schemas/network.unifi.vcc.sh/network_v1alpha1.json
 ```
 
 Replace `SITE_URL` with this site's address. Completion, hover documentation and validation

@@ -1,4 +1,4 @@
-//! Every `unifi.homelab.dev` manifest in `docs/*.md` (fenced `yaml` blocks) and `examples/`
+//! Every operator manifest in `docs/*.md` (fenced `yaml` blocks) and `examples/`
 //! must deserialize into its kind and form a valid API body once references and secrets are
 //! resolved, so the documentation never shows a resource the operator would reject. Fragments
 //! without `metadata` (a schema-comment snippet) and `DESIGN.md`'s schematic sketch are skipped.
@@ -7,6 +7,7 @@ use std::{fs, path::Path};
 use serde::Deserialize;
 use serde_json::Value;
 use unifi_operator::{
+    DOMAIN, GROUP,
     kinds::*,
     reconcile::External,
     refs::{RefKind, Resolver, resolve_refs},
@@ -97,7 +98,10 @@ async fn docs_examples_are_valid() {
                 let Some(api) = v.get("apiVersion").and_then(Value::as_str) else {
                     continue;
                 };
-                if !api.starts_with("unifi.homelab.dev/") || v.get("metadata").is_none() {
+                let ours = api
+                    .strip_suffix("/v1alpha1")
+                    .is_some_and(|g| g == GROUP || g == DOMAIN);
+                if !ours || v.get("metadata").is_none() {
                     continue;
                 }
                 let kind = v["kind"].as_str().unwrap().to_string();

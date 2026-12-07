@@ -15,7 +15,7 @@ internet. `zoneRef` places it in a firewall zone (below); without it the console
 default zone.
 
 ```yaml
-apiVersion: unifi.homelab.dev/v1alpha1
+apiVersion: network.unifi.vcc.sh/v1alpha1
 kind: Network
 metadata:
   name: iot
@@ -52,7 +52,7 @@ An SSID on that network, WPA2/WPA3 personal, both bands. The passphrase comes fr
 see [Secrets](secrets.md) for how it gets there.
 
 ```yaml
-apiVersion: unifi.homelab.dev/v1alpha1
+apiVersion: network.unifi.vcc.sh/v1alpha1
 kind: WifiBroadcast
 metadata:
   name: iot
@@ -90,7 +90,7 @@ Zones group networks for policy purposes. The console's built-in zones (`Interna
 so they can be referenced by name; a new zone is just a name and its networks.
 
 ```yaml
-apiVersion: unifi.homelab.dev/v1alpha1
+apiVersion: network.unifi.vcc.sh/v1alpha1
 kind: FirewallZone
 metadata:
   name: iot
@@ -114,7 +114,7 @@ spec:
 A reusable list of ports or addresses that policies reference instead of repeating.
 
 ```yaml
-apiVersion: unifi.homelab.dev/v1alpha1
+apiVersion: network.unifi.vcc.sh/v1alpha1
 kind: TrafficMatchingList
 metadata:
   name: iot-allowed-ports
@@ -128,7 +128,7 @@ spec:
       - { type: PORT_NUMBER, value: 1883 }        # MQTT
       - { type: PORT_NUMBER_RANGE, value: 8883-8884 }
 ---
-apiVersion: unifi.homelab.dev/v1alpha1
+apiVersion: network.unifi.vcc.sh/v1alpha1
 kind: TrafficMatchingList
 metadata:
   name: management-hosts
@@ -149,7 +149,7 @@ Allow devices in the IoT zone to reach the management hosts on the allowed ports
 else. The source and destination each name a zone; the traffic filters narrow by list.
 
 ```yaml
-apiVersion: unifi.homelab.dev/v1alpha1
+apiVersion: network.unifi.vcc.sh/v1alpha1
 kind: FirewallPolicy
 metadata:
   name: iot-to-mqtt
@@ -185,7 +185,7 @@ spec:
     loggingEnabled: false
     reportFlowEnabled: true
 ---
-apiVersion: unifi.homelab.dev/v1alpha1
+apiVersion: network.unifi.vcc.sh/v1alpha1
 kind: FirewallPolicy
 metadata:
   name: iot-block-internal
@@ -211,7 +211,7 @@ import, declare it as an observe-only resource with its console id, or let the o
 by name:
 
 ```yaml
-apiVersion: unifi.homelab.dev/v1alpha1
+apiVersion: network.unifi.vcc.sh/v1alpha1
 kind: FirewallZone
 metadata:
   name: internal
@@ -229,7 +229,7 @@ policies that go before the console's system-defined ones and, optionally, after
 names the console object from the two zone references, so no external name is needed.
 
 ```yaml
-apiVersion: unifi.homelab.dev/v1alpha1
+apiVersion: network.unifi.vcc.sh/v1alpha1
 kind: FirewallPolicyOrdering
 metadata:
   name: iot--internal
@@ -255,7 +255,7 @@ then applies.
 Local DNS records and forward-domain rules. The record type selects the fields.
 
 ```yaml
-apiVersion: unifi.homelab.dev/v1alpha1
+apiVersion: network.unifi.vcc.sh/v1alpha1
 kind: DnsPolicy
 metadata:
   name: nas-example-internal
@@ -269,7 +269,7 @@ spec:
     ipv4Address: 10.0.10.5
     ttlSeconds: 300
 ---
-apiVersion: unifi.homelab.dev/v1alpha1
+apiVersion: network.unifi.vcc.sh/v1alpha1
 kind: DnsPolicy
 metadata:
   name: corp-example-forward
@@ -294,7 +294,7 @@ destination as addresses or subnets (`IP_ADDRESSES_OR_SUBNETS`), networks (`NETW
 defaults to all of them.
 
 ```yaml
-apiVersion: unifi.homelab.dev/v1alpha1
+apiVersion: network.unifi.vcc.sh/v1alpha1
 kind: AclRule
 metadata:
   name: cameras-no-lan
@@ -313,7 +313,7 @@ spec:
       type: IP_ADDRESSES_OR_SUBNETS
       ipAddressesOrSubnets: [10.0.10.0/24]
 ---
-apiVersion: unifi.homelab.dev/v1alpha1
+apiVersion: network.unifi.vcc.sh/v1alpha1
 kind: AclRuleOrdering
 metadata:
   name: acl

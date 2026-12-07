@@ -13,7 +13,7 @@ flowchart LR
     end
     subgraph k8s["Kubernetes"]
         A["Argo CD / Flux / kubectl"]
-        CR["Custom resources<br/>unifi.homelab.dev/v1alpha1"]
+        CR["Custom resources<br/>network.unifi.vcc.sh/v1alpha1"]
         SEC["Secret<br/>API key, passphrases"]
         PC["ProviderConfig"]
         OP["unifi-operator<br/>one controller per kind"]
@@ -35,12 +35,12 @@ flowchart LR
 Crossplane so that habits and tooling carry over:
 
 ```yaml
-apiVersion: unifi.homelab.dev/v1alpha1
+apiVersion: network.unifi.vcc.sh/v1alpha1
 kind: FirewallZone
 metadata:
   name: iot
   annotations:
-    unifi.homelab.dev/external-name: 3f2b…       # console id; set it to adopt an existing object
+    unifi.vcc.sh/external-name: 3f2b…       # console id; set it to adopt an existing object
 spec:
   providerConfigRef: { name: default }           # which console (and site)
   managementPolicies: ["*"]                      # what the operator may do

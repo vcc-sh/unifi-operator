@@ -625,7 +625,7 @@ mod tests {
         );
 
         let lan = find(&import, "Network", "lan");
-        assert_eq!(lan["apiVersion"], "unifi.homelab.dev/v1alpha1");
+        assert_eq!(lan["apiVersion"], "network.unifi.vcc.sh/v1alpha1");
         assert_eq!(lan["metadata"]["namespace"], "unifi");
         assert_eq!(
             lan["metadata"]["annotations"][annotations::EXTERNAL_NAME],

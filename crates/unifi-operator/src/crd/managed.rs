@@ -53,7 +53,7 @@ macro_rules! managed_kind {
             ::schemars::JsonSchema,
         )]
         #[kube(
-            group = "unifi.homelab.dev",
+            group = "network.unifi.vcc.sh",
             version = "v1alpha1",
             kind = $kind_lit,
             plural = $plural,

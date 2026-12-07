@@ -126,7 +126,7 @@ Each exported object becomes one resource of the matching kind:
 
 - **Named after its export file**, so the resource for `networks/guest-network.yaml` is the
   `Network` called `guest-network`.
-- **Adopting by id.** The `unifi.homelab.dev/external-name` annotation carries the console id,
+- **Adopting by id.** The `unifi.vcc.sh/external-name` annotation carries the console id,
   so the operator manages the existing object rather than creating a second one. Ordering
   resources are the exception: the console names an ordering by its zone pair, so the operator
   derives it from the resolved zone references and no annotation is written.

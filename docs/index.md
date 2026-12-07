@@ -9,7 +9,7 @@ Unofficial. Not affiliated with or endorsed by Ubiquiti Inc. "UniFi" and "Ubiqui
 trademarks of Ubiquiti Inc.
 
 ```yaml
-apiVersion: unifi.homelab.dev/v1alpha1
+apiVersion: network.unifi.vcc.sh/v1alpha1
 kind: Network
 metadata:
   name: iot
