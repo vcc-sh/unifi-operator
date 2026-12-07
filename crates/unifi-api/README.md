@@ -50,3 +50,15 @@ let zones = client
 
 The document's version is `SPEC_VERSION`. How the document is adjusted before generation is
 described in `build.rs`; the document itself is checked in unchanged under `specs/`.
+
+## Compatibility
+
+| unifi-api | API document | Tested against Network |
+|---|---|---|
+| 0.1 | 11.1.61 | 11.1.61 (export; operator read path) |
+
+The client sends what the document describes; a console running an older release answers 404
+for endpoints it does not have. Where a console is known to answer something the document
+rules out, `build.rs` relaxes the document (see [`specs/README.md`](specs/README.md), "Known
+deviations"). To move to a newer API document, drop the new file into `specs/`, point `SPEC`
+in `build.rs` at it, and build.

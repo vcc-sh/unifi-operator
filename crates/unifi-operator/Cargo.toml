@@ -1,6 +1,7 @@
 [package]
 name                   = "unifi-operator"
 version.workspace      = true
+readme                 = "README.md"
 description            = "Kubernetes operator that manages UniFi Network configuration as custom resources"
 publish                = false
 edition.workspace      = true

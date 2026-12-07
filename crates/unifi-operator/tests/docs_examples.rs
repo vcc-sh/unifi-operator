@@ -1,4 +1,4 @@
-//! Every operator manifest in `docs/*.md` (fenced `yaml` blocks) and `examples/`
+//! Every operator manifest in `docs/*.md` and `README.md` (fenced `yaml` blocks) and `examples/`
 //! must deserialize into its kind and form a valid API body once references and secrets are
 //! resolved, so the documentation never shows a resource the operator would reject. Fragments
 //! without `metadata` (a schema-comment snippet) and `DESIGN.md`'s schematic sketch are skipped.
@@ -84,6 +84,7 @@ async fn docs_examples_are_valid() {
         .chain(fs::read_dir(root.join("examples")).unwrap())
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|e| e == "md" || e == "yaml"))
+        .chain([root.join("README.md")])
         .collect();
     files.sort();
     files.retain(|p| !p.ends_with("DESIGN.md"));
