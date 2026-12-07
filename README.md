@@ -1,5 +1,11 @@
 # unifi-operator
 
+[![CI](https://github.com/vcc-sh/unifi-operator/actions/workflows/ci.yml/badge.svg)](https://github.com/vcc-sh/unifi-operator/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/vcc-sh/unifi-operator?sort=semver)](https://github.com/vcc-sh/unifi-operator/releases/latest)
+[![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/unifi-operator)](https://artifacthub.io/packages/helm/unifi-operator/unifi-operator)
+[![Docs](https://img.shields.io/badge/docs-vcc--sh.github.io-blue)](https://vcc-sh.github.io/unifi-operator/)
+[![License](https://img.shields.io/github/license/vcc-sh/unifi-operator)](LICENSE)
+
 **Manage a UniFi Network from Kubernetes.** Networks and VLANs, Wi-Fi, firewall zones and
 policies, ACLs, DNS policies and traffic matching lists become custom resources: declared in
 YAML, reviewed in pull requests, applied with `kubectl` or a GitOps tool such as Argo CD or
