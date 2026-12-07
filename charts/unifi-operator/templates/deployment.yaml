@@ -32,6 +32,22 @@ spec:
               value: {{ .Values.logging.filter | quote }}
             - name: UNIFI_OPERATOR_LOG_FORMAT
               value: {{ .Values.logging.format | quote }}
+            - name: UNIFI_OPERATOR_HTTP_ADDR
+              value: "0.0.0.0:{{ .Values.http.port }}"
+          ports:
+            - name: http
+              containerPort: {{ .Values.http.port }}
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
           resources:
