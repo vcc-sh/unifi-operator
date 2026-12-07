@@ -7,6 +7,12 @@ one version.
 
 ## [Unreleased]
 
+### Changed
+
+- Image base is `distroless/static-debian13`. Debian 12 moved to long-term support in 2026
+  and its tzdata and ca-certificates packages now trail the Debian 13 ones that scanners
+  compare against.
+
 ## [0.1.1] - 2026-12-07
 
 ### Added
