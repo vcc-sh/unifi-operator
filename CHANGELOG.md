@@ -7,6 +7,8 @@ one version.
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-07
+
 ### Changed
 
 - Image base is `distroless/static-debian13`. Debian 12 moved to long-term support in 2026
@@ -53,6 +55,7 @@ First release.
   binaries for both architectures, and an `install.yaml` for installs without Helm.
 - Documentation site with a generated CRD reference and JSON schemas for editor completion.
 
-[Unreleased]: https://github.com/vcc-sh/unifi-operator/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/vcc-sh/unifi-operator/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/vcc-sh/unifi-operator/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/vcc-sh/unifi-operator/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/vcc-sh/unifi-operator/releases/tag/v0.1.0
