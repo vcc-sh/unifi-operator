@@ -3482,6 +3482,7 @@ dependencies = [
  "kube",
  "parking_lot 0.12.5",
  "prometheus-client",
+ "reqwest",
  "reqwest-metered",
  "schemars 1.2.3",
  "serde",

@@ -97,6 +97,10 @@ async fn main() -> Result<()> {
                 .context("connect to the Kubernetes API")?;
             let ctx = Arc::new(Context::new(kube, poll_interval));
             let shutdown = CancellationToken::new();
+            // The server outlives the controllers: it stops on its own token, cancelled by the
+            // supervisor once everything else has drained, so a scrape or probe during the
+            // drain still gets an answer (`/readyz` already says 503).
+            let http_shutdown = CancellationToken::new();
             let readiness = Readiness::default();
             let mut tasks = JoinSet::new();
 
@@ -105,7 +109,7 @@ async fn main() -> Result<()> {
             let listener = http::bind(http_addr).await?;
             let metrics = ctx.metrics.clone();
             let ready = readiness.clone();
-            let token = shutdown.clone();
+            let token = http_shutdown.clone();
             tasks.spawn(
                 async move {
                     if let Err(e) = http::serve_on(listener, metrics, ready, token).await {
@@ -154,7 +158,7 @@ async fn main() -> Result<()> {
             spawn_controller::<TrafficMatchingList>(&mut tasks, &ctx, &shutdown);
             readiness.ready();
 
-            supervise(tasks, shutdown, readiness).await
+            supervise(tasks, shutdown, http_shutdown, readiness).await
         }
     }
 }
@@ -182,15 +186,20 @@ fn spawn_controller<K: External>(
 /// Wait for the tasks. A signal starts a graceful shutdown; a controller ending before one
 /// started is a fault that also starts the shutdown and makes the process exit non-zero, so
 /// Kubernetes restarts it instead of leaving a half-running operator. `/readyz` goes to 503 the
-/// moment shutdown starts.
+/// moment shutdown starts; the HTTP server itself is the last task stopped, once only it is left.
 async fn supervise(
     mut tasks: JoinSet<Outcome>,
     shutdown: CancellationToken,
+    http_shutdown: CancellationToken,
     readiness: Readiness,
 ) -> Result<()> {
     let mut fault = false;
     loop {
         let next = if shutdown.is_cancelled() {
+            // Every other task observes `shutdown`, so the one task left is the server.
+            if tasks.len() == 1 {
+                http_shutdown.cancel();
+            }
             match tokio::time::timeout(DRAIN_TIMEOUT, tasks.join_next()).await {
                 Ok(next) => next,
                 Err(_elapsed) => {

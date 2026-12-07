@@ -173,6 +173,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn serve_on_answers_until_its_token_is_cancelled() {
+        let listener = bind("127.0.0.1:0".parse().unwrap()).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let token = CancellationToken::new();
+        let server = tokio::spawn(serve_on(
+            listener,
+            Metrics::new(),
+            Readiness::default(),
+            token.clone(),
+        ));
+        let body = reqwest::get(format!("http://{addr}/healthz"))
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert_eq!(body, "ok");
+        token.cancel();
+        tokio::time::timeout(std::time::Duration::from_secs(5), server)
+            .await
+            .expect("server stops after cancel")
+            .unwrap()
+            .unwrap();
+        assert!(
+            reqwest::get(format!("http://{addr}/healthz"))
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
     async fn healthz_is_always_ok() {
         let router = router(Metrics::new(), Readiness::default());
         let (status, _, body) = get(router, "/healthz").await;
