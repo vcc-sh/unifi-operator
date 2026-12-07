@@ -36,7 +36,7 @@ running as a non-root distroless image with a read-only root filesystem. Everyth
 
 ```sh
 kubectl -n unifi-system get pods
-kubectl get crds | grep unifi.homelab.dev
+kubectl get crds | grep unifi.vcc.sh
 ```
 
 ## 2. Connect a console
@@ -96,7 +96,7 @@ metadata:
 stringData:
   api-key: "<key from the console's Integrations page>"
 ---
-apiVersion: unifi.homelab.dev/v1alpha1
+apiVersion: unifi.vcc.sh/v1alpha1
 kind: ProviderConfig
 metadata:
   name: default
@@ -127,7 +127,7 @@ its own namespace.
 Start with something you can see and that depends on nothing else: a firewall zone.
 
 ```yaml
-apiVersion: unifi.homelab.dev/v1alpha1
+apiVersion: network.unifi.vcc.sh/v1alpha1
 kind: FirewallZone
 metadata:
   name: lab
@@ -198,8 +198,8 @@ and enum value, Ubiquiti's own descriptions on hover, and a red underline for a 
 It takes one setting; see [Schemas and editor support](schemas.md).
 
 ```yaml
-# yaml-language-server: $schema=SITE_URL/schemas/unifi.homelab.dev/network_v1alpha1.json
-apiVersion: unifi.homelab.dev/v1alpha1
+# yaml-language-server: $schema=SITE_URL/schemas/network.unifi.vcc.sh/network_v1alpha1.json
+apiVersion: network.unifi.vcc.sh/v1alpha1
 kind: Network
 ```
 

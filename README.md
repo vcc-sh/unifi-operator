@@ -87,7 +87,7 @@ has the same shape:
 - `spec.deletionPolicy` defaults to `Orphan`: deleting a resource never deletes anything on the
   console unless `Delete` is set and allowed.
 - `status.atProvider` is the console's current object (secrets redacted); `status.externalName`
-  its id. An existing object is adopted by setting the `unifi.homelab.dev/external-name` annotation,
+  its id. An existing object is adopted by setting the `unifi.vcc.sh/external-name` annotation,
   or automatically when a create is attempted and an object with the same name already exists.
   A create whose result was lost leaves `Ready=False/CreateIncomplete` with instructions rather
   than a second object.

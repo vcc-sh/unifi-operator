@@ -35,12 +35,12 @@ name in its message, plus `status.applicationVersion`, `siteId` and `siteName`.
 
 | Annotation | Meaning |
 |---|---|
-| `unifi.homelab.dev/external-name` | The console id of the object this resource manages. Set it to adopt an existing object. Written by the operator after a create; `unifictl import` writes it for everything it imports. |
-| `unifi.homelab.dev/paused: "true"` | Stop reconciling this resource until the annotation is removed. `Synced=False/ReconcilePaused` while paused. `managementPolicies: []` has the same effect. |
-| `unifi.homelab.dev/poll-interval` | Per-resource drift check interval (`30s`, `15m`, `2h`), overriding the operator's default. |
-| `unifi.homelab.dev/external-create-pending` | RFC 3339 time a create was started. Written by the operator. |
-| `unifi.homelab.dev/external-create-succeeded` | Time the created object's id was recorded. Written by the operator. |
-| `unifi.homelab.dev/external-create-failed` | Time the console rejected the last create. Written by the operator. |
+| `unifi.vcc.sh/external-name` | The console id of the object this resource manages. Set it to adopt an existing object. Written by the operator after a create; `unifictl import` writes it for everything it imports. |
+| `unifi.vcc.sh/paused: "true"` | Stop reconciling this resource until the annotation is removed. `Synced=False/ReconcilePaused` while paused. `managementPolicies: []` has the same effect. |
+| `unifi.vcc.sh/poll-interval` | Per-resource drift check interval (`30s`, `15m`, `2h`), overriding the operator's default. |
+| `unifi.vcc.sh/external-create-pending` | RFC 3339 time a create was started. Written by the operator. |
+| `unifi.vcc.sh/external-create-succeeded` | Time the created object's id was recorded. Written by the operator. |
+| `unifi.vcc.sh/external-create-failed` | Time the console rejected the last create. Written by the operator. |
 
 The names mirror Crossplane's (`crossplane.io/external-name` and friends) under this project's
 own group, so they can be bridged later without this operator claiming a domain it does not own.
@@ -159,3 +159,37 @@ helm upgrade unifi-operator charts/unifi-operator -n unifi-system --reuse-values
 kubectl -n unifi-system rollout status deploy/unifi-operator
 kubectl get unifi -A    # everything should return to Ready/UpToDate within one poll interval
 ```
+
+### From the pre-release `unifi.homelab.dev` group
+
+Builds before the first release served every kind under `unifi.homelab.dev`. The groups are now
+`network.unifi.vcc.sh` (the Network kinds) and `unifi.vcc.sh` (`ProviderConfig`, annotations,
+finalizer). An API group cannot be renamed in place: the new CRDs are new objects, and resources
+under the old group are neither watched nor granted to the new operator. Move over in this order,
+so that no console object is deleted on the way:
+
+1. Upgrade the chart and the image together. The new operator ignores the old group, and the
+   chart's ClusterRole no longer covers it, so an old operator pod still running can no longer act
+   on the old resources either.
+2. Re-apply your manifests with the new `apiVersion` and annotation keys
+   (`unifi.vcc.sh/external-name` and so on). Each resource that carries an `external-name`
+   adopts the console object it already managed; nothing is created. `unifictl export` followed by
+   `unifictl import` produces manifests in the new form.
+3. Remove the old resources without their deletes reaching the console: strip the finalizer, then
+   delete the old CRDs. A GitOps tool that prunes will already have deleted the old resources
+   when the manifests changed; they wait in `Terminating` on the finalizer until this step.
+
+```sh
+for crd in $(kubectl get crds -o name | grep '\.unifi\.homelab\.dev$'); do
+  plural=${crd#customresourcedefinition.apiextensions.k8s.io/}
+  kubectl get "$plural" -A -o json \
+    | jq -r '.items[] | "\(.metadata.namespace) \(.metadata.name)"' \
+    | while read -r ns name; do
+        kubectl patch "$plural" "$name" -n "$ns" --type=merge -p '{"metadata":{"finalizers":null}}'
+      done
+  kubectl delete "$crd"
+done
+```
+
+Step 3 only ever touches Kubernetes objects: with the finalizer gone and no operator watching
+the group, deleting them is a no-op for the console.

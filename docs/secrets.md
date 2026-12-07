@@ -52,7 +52,7 @@ stringData:
 referenced as
 
 ```yaml
-apiVersion: unifi.homelab.dev/v1alpha1
+apiVersion: unifi.vcc.sh/v1alpha1
 kind: ProviderConfig
 metadata:
   name: default
@@ -62,7 +62,7 @@ spec:
   insecureSkipVerify: true
   apiKeySecretRef: { name: unifi-console, key: api-key }
 ---
-apiVersion: unifi.homelab.dev/v1alpha1
+apiVersion: network.unifi.vcc.sh/v1alpha1
 kind: WifiBroadcast
 metadata:
   name: guest

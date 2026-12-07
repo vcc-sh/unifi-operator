@@ -1,6 +1,6 @@
 # Adopt an existing zone by name and only report drift; nothing is written to the console
 # until managementPolicies includes Update.
-apiVersion: unifi.homelab.dev/v1alpha1
+apiVersion: network.unifi.vcc.sh/v1alpha1
 kind: Network
 metadata:
   name: iot
@@ -24,7 +24,7 @@ spec:
           start: 10.0.30.100
           stop: 10.0.30.250
 ---
-apiVersion: unifi.homelab.dev/v1alpha1
+apiVersion: network.unifi.vcc.sh/v1alpha1
 kind: FirewallZone
 metadata:
   name: iot

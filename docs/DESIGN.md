@@ -62,19 +62,22 @@ decoded into the body type.
 
 ## Custom resources
 
-API group `unifi.homelab.dev`, version `v1alpha1`, namespaced. Kinds follow the API's nouns:
+API group `network.unifi.vcc.sh`, version `v1alpha1`, namespaced. Kinds follow the API's nouns:
 `Network`, `WifiBroadcast`, `FirewallZone`, `FirewallPolicy`, `FirewallPolicyOrdering`,
-`DnsPolicy`, `AclRule`, `AclRuleOrdering`, `TrafficMatchingList`, plus `ProviderConfig`.
+`DnsPolicy`, `AclRule`, `AclRuleOrdering`, `TrafficMatchingList`. `ProviderConfig` sits one level
+up, in `unifi.vcc.sh`, with the annotations and the finalizer: a console connection is shared by
+every UniFi application, so another application (Protect, Access) would add its own group under
+the same domain and reuse it.
 
 Each managed resource follows the Crossplane conventions so that tooling and habits carry over:
 
 ```yaml
-apiVersion: unifi.homelab.dev/v1alpha1
+apiVersion: network.unifi.vcc.sh/v1alpha1
 kind: FirewallZone
 metadata:
   name: iot
   annotations:
-    unifi.homelab.dev/external-name: 3f2b…      # console id; set to adopt an existing object
+    unifi.vcc.sh/external-name: 3f2b…      # console id; set to adopt an existing object
 spec:
   providerConfigRef: { name: default }
   managementPolicies: ["*"]                       # or ["Observe"], ["Observe", "Update"], …
@@ -121,7 +124,7 @@ the process down with a non-zero exit so Kubernetes restarts it.
 
 Observe → compare → act, gated by `managementPolicies`:
 
-1. Resolve the external id: the `unifi.homelab.dev/external-name` annotation, else `status`, else
+1. Resolve the external id: the `unifi.vcc.sh/external-name` annotation, else `status`, else
    (if `Create` is allowed) create and record the id in the annotation. A create is bracketed
    by timestamps: `external-create-pending` before the POST, then `external-create-succeeded`
    together with the id, or `external-create-failed`. A `pending` newer than both others means

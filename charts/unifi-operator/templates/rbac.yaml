@@ -5,7 +5,7 @@ metadata:
   labels:
     {{- include "unifi-operator.labels" . | nindent 4 }}
 rules:
-  - apiGroups: [unifi.homelab.dev]
+  - apiGroups: [network.unifi.vcc.sh, unifi.vcc.sh]
     resources: ["*"]
     verbs: [get, list, watch, patch, update]
   # API keys referenced by ProviderConfigs and passphrases referenced by `…SecretRef` fields: the

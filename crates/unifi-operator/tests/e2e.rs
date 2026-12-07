@@ -144,7 +144,7 @@ async fn observe_then_update_a_firewall_zone() {
         .create(
             &PostParams::default(),
             &serde_json::from_value(json!({
-                "apiVersion": "unifi.homelab.dev/v1alpha1", "kind": "ProviderConfig",
+                "apiVersion": "unifi.vcc.sh/v1alpha1", "kind": "ProviderConfig",
                 "metadata": {"name": "default"},
                 "spec": {"console": console.uri(), "apiKeySecretRef": {"name": "console"}}
             }))
@@ -158,7 +158,7 @@ async fn observe_then_update_a_firewall_zone() {
         .create(
             &PostParams::default(),
             &serde_json::from_value(json!({
-                "apiVersion": "unifi.homelab.dev/v1alpha1", "kind": "FirewallZone",
+                "apiVersion": "network.unifi.vcc.sh/v1alpha1", "kind": "FirewallZone",
                 "metadata": {"name": "iot"},
                 "spec": {
                     "managementPolicies": ["Observe"],
@@ -249,7 +249,7 @@ async fn observe_then_update_a_firewall_zone() {
         .create(
             &PostParams::default(),
             &serde_json::from_value(json!({
-                "apiVersion": "unifi.homelab.dev/v1alpha1", "kind": "FirewallZone",
+                "apiVersion": "network.unifi.vcc.sh/v1alpha1", "kind": "FirewallZone",
                 "metadata": {"name": "waiting"},
                 "spec": {
                     "managementPolicies": ["Observe"],
@@ -282,8 +282,8 @@ async fn observe_then_update_a_firewall_zone() {
         .create(
             &PostParams::default(),
             &serde_json::from_value(json!({
-                "apiVersion": "unifi.homelab.dev/v1alpha1", "kind": "Network",
-                "metadata": {"name": "lan", "annotations": {"unifi.homelab.dev/external-name": NET_A}},
+                "apiVersion": "network.unifi.vcc.sh/v1alpha1", "kind": "Network",
+                "metadata": {"name": "lan", "annotations": {"unifi.vcc.sh/external-name": NET_A}},
                 "spec": {"managementPolicies": ["Observe"], "forProvider": {
                     "name": "LAN", "enabled": true, "management": "GATEWAY", "vlanId": 10
                 }}
@@ -334,7 +334,7 @@ async fn observe_then_update_a_firewall_zone() {
         .create(
             &PostParams::default(),
             &serde_json::from_value(json!({
-                "apiVersion": "unifi.homelab.dev/v1alpha1", "kind": "FirewallZone",
+                "apiVersion": "network.unifi.vcc.sh/v1alpha1", "kind": "FirewallZone",
                 "metadata": {"name": "guests"},
                 "spec": {
                     "managementPolicies": ["Observe", "Create"],

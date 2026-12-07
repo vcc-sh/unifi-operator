@@ -25,7 +25,7 @@ fn default_api_key_key() -> String {
 /// by name through `spec.providerConfigRef`.
 #[derive(CustomResource, Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[kube(
-    group = "unifi.homelab.dev",
+    group = "unifi.vcc.sh",
     version = "v1alpha1",
     kind = "ProviderConfig",
     plural = "providerconfigs",

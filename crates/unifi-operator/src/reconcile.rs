@@ -1040,7 +1040,7 @@ mod tests {
 
         let zone = |ns: &str, name: &str, networks: &[&str]| -> FirewallZone {
             serde_json::from_value(json!({
-                "apiVersion": "unifi.homelab.dev/v1alpha1", "kind": "FirewallZone",
+                "apiVersion": "network.unifi.vcc.sh/v1alpha1", "kind": "FirewallZone",
                 "metadata": {"name": name, "namespace": ns, "uid": name},
                 "spec": {"forProvider": {
                     "name": name,
