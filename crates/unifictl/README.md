@@ -3,8 +3,8 @@
 Command line for a UniFi Network console over the
 [Integration API](https://developer.ui.com/network/): inspect it, export every configuration
 object as YAML, and turn an export into custom resources for
-[unifi-operator](https://github.com/vcc-sh/unifi-operator). Standalone binaries for `x86_64`
-and `aarch64` Linux are on every [release](https://github.com/vcc-sh/unifi-operator/releases);
+[unifi-operator](https://github.com/vcc-sh/unifi-operator). Standalone static binaries for `x86_64`
+and `aarch64` Linux, which run on any distribution, are on every [release](https://github.com/vcc-sh/unifi-operator/releases);
 or `cargo install --git https://github.com/vcc-sh/unifi-operator unifictl`.
 
 Unofficial; not affiliated with Ubiquiti Inc.
