@@ -1,9 +1,20 @@
 # unifi-operator
 
-Rust tooling for the [UniFi Network Integration API](https://developer.ui.com/network/): a
-Rust client, a command-line exporter, and a Kubernetes operator that manages UniFi Network
-configuration as custom resources following [Crossplane](https://www.crossplane.io/)
+**Manage a UniFi Network from Kubernetes.** Networks and VLANs, Wi-Fi, firewall zones and
+policies, ACLs, DNS policies and traffic matching lists become custom resources: declared in
+YAML, reviewed in pull requests, applied with `kubectl` or a GitOps tool such as Argo CD or
+Flux, and kept in line with the console by a reconcile loop that corrects drift. An existing
+site is adopted as-is: `unifictl export` writes every object as YAML and `unifictl import`
+turns it into resources that take ownership without changing anything. Metrics, a Grafana
+dashboard and alert rules ship in the Helm chart.
+
+Under the hood: Rust tooling for the [UniFi Network Integration API](https://developer.ui.com/network/),
+a Rust client, a command-line exporter, and a Kubernetes operator built on
+[kube-rs](https://kube.rs/) that follows [Crossplane](https://www.crossplane.io/)
 managed-resource conventions.
+
+**Documentation:** [vcc-sh.github.io/unifi-operator](https://vcc-sh.github.io/unifi-operator/).
+**Install:** `helm install unifi-operator oci://ghcr.io/vcc-sh/charts/unifi-operator --namespace unifi-system --create-namespace`
 
 Unofficial. Not affiliated with or endorsed by Ubiquiti Inc. "UniFi" and "Ubiquiti" are
 trademarks of Ubiquiti Inc.

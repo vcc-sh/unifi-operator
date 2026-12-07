@@ -1,9 +1,11 @@
 # unifi-operator
 
-**UniFi Network configuration as Kubernetes custom resources.** Networks, WiFi, firewall zones
-and policies, DNS records, ACLs and traffic matching lists are declared in YAML, reviewed in
-merge requests, and reconciled against the console by an operator written in Rust against
-Ubiquiti's official [Integration API](https://developer.ui.com/network/).
+**Manage a UniFi Network from Kubernetes.** Networks and VLANs, Wi-Fi, firewall zones and
+policies, DNS policies, ACLs and traffic matching lists are declared in YAML, reviewed in pull
+requests, applied with `kubectl` or a GitOps tool such as Argo CD or Flux, and reconciled
+against the console by an operator written in Rust against Ubiquiti's official
+[Integration API](https://developer.ui.com/network/). An existing site is adopted as-is with
+`unifictl`, without changing anything on the console.
 
 Unofficial. Not affiliated with or endorsed by Ubiquiti Inc. "UniFi" and "Ubiquiti" are
 trademarks of Ubiquiti Inc.
