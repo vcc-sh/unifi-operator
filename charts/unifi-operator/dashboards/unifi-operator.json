@@ -9,9 +9,9 @@
   "editable": true,
   "graphTooltip": 1,
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "time": {
-    "from": "now-6h",
+    "from": "now-1h",
     "to": "now"
   },
   "timezone": "browser",
@@ -38,10 +38,11 @@
           "uid": "${DS_PROMETHEUS}"
         },
         "query": {
-          "query": "label_values(unifi_operator_reconciles_total, namespace)",
+          "query": "label_values(unifi_operator_resources, namespace)",
           "refId": "ns"
         },
-        "definition": "label_values(unifi_operator_reconciles_total, namespace)",
+        "definition": "label_values(unifi_operator_resources, namespace)",
+        "description": "The namespace the operator runs in.",
         "current": {},
         "hide": 0,
         "refresh": 2,
@@ -60,10 +61,10 @@
           "uid": "${DS_PROMETHEUS}"
         },
         "query": {
-          "query": "label_values(unifi_operator_reconciles_total{namespace=\"$namespace\"}, pod)",
+          "query": "label_values(unifi_operator_resources{namespace=\"$namespace\"}, pod)",
           "refId": "pod"
         },
-        "definition": "label_values(unifi_operator_reconciles_total{namespace=\"$namespace\"}, pod)",
+        "definition": "label_values(unifi_operator_resources{namespace=\"$namespace\"}, pod)",
         "current": {
           "selected": true,
           "text": "All",
@@ -112,8 +113,8 @@
     },
     {
       "id": 2,
-      "type": "timeseries",
-      "title": "Requests by operation and status",
+      "type": "stat",
+      "title": "Requests",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -121,6 +122,372 @@
       "gridPos": {
         "x": 0,
         "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum(increase(unifi_operator_http_client_request_duration_seconds_count{namespace=\"$namespace\", pod=~\"$pod\"}[$__range]))",
+          "legendFormat": "__auto",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "description": "Console API attempts over the selected range."
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "429 responses",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum(increase(unifi_operator_http_client_request_duration_seconds_count{namespace=\"$namespace\", pod=~\"$pod\", status_code=\"429\"}[$__range])) or vector(0)",
+          "legendFormat": "__auto",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "description": "Over the selected range. Any at all means the console is throttling the operator."
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Transport failures",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum(increase(unifi_operator_http_client_request_duration_seconds_count{namespace=\"$namespace\", pod=~\"$pod\", status_code=\"error\"}[$__range])) or vector(0)",
+          "legendFormat": "__auto",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "description": "Attempts that got no HTTP response (connect, timeout, reset) over the selected range."
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Retries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum(increase(unifi_operator_http_client_retries_total{namespace=\"$namespace\", pod=~\"$pod\"}[$__range])) or vector(0)",
+          "legendFormat": "__auto",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "description": "Retried attempts (408, 5xx, transport failures on non-POST) over the selected range."
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "p95 latency",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(unifi_operator_http_client_request_duration_seconds_bucket{namespace=\"$namespace\", pod=~\"$pod\"}[$__range])))",
+          "legendFormat": "__auto",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "description": "Over the selected range, all operations."
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "In flight",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum(unifi_operator_http_client_active_requests{namespace=\"$namespace\", pod=~\"$pod\"})",
+          "legendFormat": "__auto",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "description": "Attempts in flight right now."
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Requests by operation",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 5,
         "w": 12,
         "h": 8
       },
@@ -130,22 +497,28 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum by (path, status_code) (rate(unifi_operator_http_client_request_duration_seconds_count[$__rate_interval]))",
-          "legendFormat": "{{path}} {{status_code}}",
+          "expr": "sum by (path) (increase(unifi_operator_http_client_request_duration_seconds_count{namespace=\"$namespace\", pod=~\"$pod\"}[$__rate_interval]))",
+          "legendFormat": "{{path}}",
           "refId": "A"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "reqps",
           "custom": {
-            "fillOpacity": 10,
-            "lineWidth": 1,
-            "showPoints": "never"
+            "fillOpacity": 80,
+            "lineWidth": 0,
+            "showPoints": "never",
+            "drawStyle": "bars",
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
           },
           "color": {
             "mode": "palette-classic"
-          }
+          },
+          "min": 0,
+          "unit": "short"
         },
         "overrides": []
       },
@@ -160,19 +533,19 @@
           "sort": "desc"
         }
       },
-      "description": "Attempts to the console per second, by operation id and HTTP status (`error` is a transport failure)."
+      "description": "Attempts per interval by operation id. Each poll wave shows as one bar group; a flat line between waves is normal."
     },
     {
-      "id": 3,
+      "id": 9,
       "type": "timeseries",
-      "title": "Request latency",
+      "title": "Non-2xx responses by operation",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
         "x": 12,
-        "y": 1,
+        "y": 5,
         "w": 12,
         "h": 8
       },
@@ -182,7 +555,65 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "histogram_quantile(0.5, sum by (le) (rate(unifi_operator_http_client_request_duration_seconds_bucket[$__rate_interval])))",
+          "expr": "sum by (path, status_code) (increase(unifi_operator_http_client_request_duration_seconds_count{namespace=\"$namespace\", pod=~\"$pod\", status_code!~\"2..\"}[$__rate_interval])) or vector(0)",
+          "legendFormat": "{{path}} {{status_code}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 80,
+            "lineWidth": 0,
+            "showPoints": "never",
+            "drawStyle": "bars",
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "Zero is the healthy reading. `error` is a transport failure, 429 is throttling."
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Request latency",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(unifi_operator_http_client_request_duration_seconds_bucket{namespace=\"$namespace\", pod=~\"$pod\"}[$__rate_interval])))",
           "legendFormat": "p50",
           "refId": "A"
         },
@@ -191,7 +622,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(unifi_operator_http_client_request_duration_seconds_bucket[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(unifi_operator_http_client_request_duration_seconds_bucket{namespace=\"$namespace\", pod=~\"$pod\"}[$__rate_interval])))",
           "legendFormat": "p95",
           "refId": "B"
         },
@@ -200,14 +631,13 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "histogram_quantile(0.99, sum by (le) (rate(unifi_operator_http_client_request_duration_seconds_bucket[$__rate_interval])))",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(unifi_operator_http_client_request_duration_seconds_bucket{namespace=\"$namespace\", pod=~\"$pod\"}[$__rate_interval])))",
           "legendFormat": "p99",
           "refId": "C"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "s",
           "custom": {
             "fillOpacity": 10,
             "lineWidth": 1,
@@ -215,67 +645,9 @@
           },
           "color": {
             "mode": "palette-classic"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "id": 4,
-      "type": "timeseries",
-      "title": "Rate limiting and retries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 9,
-        "w": 12,
-        "h": 7
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum(rate(unifi_operator_http_client_request_duration_seconds_count{status_code=\"429\"}[$__rate_interval]))",
-          "legendFormat": "429 responses",
-          "refId": "A"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "sum(rate(unifi_operator_http_client_retries_total[$__rate_interval]))",
-          "legendFormat": "retries",
-          "refId": "B"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "reqps",
-          "custom": {
-            "fillOpacity": 10,
-            "lineWidth": 1,
-            "showPoints": "never"
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
+          "min": 0,
+          "unit": "s"
         },
         "overrides": []
       },
@@ -290,83 +662,19 @@
           "sort": "desc"
         }
       },
-      "description": "A sustained 429 rate means the console is throttling the operator: each 429 fails a reconcile, which is requeued after Retry-After. Retries are 408/5xx and transport failures on non-POST requests."
+      "description": "Gaps between poll waves are normal: there is nothing to measure."
     },
     {
-      "id": 5,
-      "type": "timeseries",
-      "title": "In-flight requests by provider",
+      "id": 11,
+      "type": "table",
+      "title": "p95 latency by operation",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
         "x": 12,
-        "y": 9,
-        "w": 12,
-        "h": 7
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "sum by (module) (unifi_operator_http_client_active_requests)",
-          "legendFormat": "{{module}}",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "fillOpacity": 10,
-            "lineWidth": 1,
-            "showPoints": "never"
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "id": 6,
-      "type": "row",
-      "title": "Reconciles",
-      "collapsed": false,
-      "gridPos": {
-        "x": 0,
-        "y": 16,
-        "w": 24,
-        "h": 1
-      },
-      "panels": []
-    },
-    {
-      "id": 7,
-      "type": "timeseries",
-      "title": "Reconciles by kind and outcome",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 17,
+        "y": 13,
         "w": 12,
         "h": 8
       },
@@ -376,18 +684,456 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum by (kind, outcome) (rate(unifi_operator_reconciles_total[$__rate_interval]))",
-          "legendFormat": "{{kind}} {{outcome}}",
+          "expr": "histogram_quantile(0.95, sum by (path, le) (rate(unifi_operator_http_client_request_duration_seconds_bucket{namespace=\"$namespace\", pod=~\"$pod\"}[$__range])))",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Value",
+            "desc": true
+          }
+        ]
+      },
+      "description": "Over the selected range.",
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "path": "operation",
+              "Value": "p95"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "row",
+      "title": "Reconciles",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 13,
+      "type": "stat",
+      "title": "Reconciles",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum(increase(unifi_operator_reconciles_total{namespace=\"$namespace\", pod=~\"$pod\"}[$__range]))",
+          "legendFormat": "__auto",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "description": "Over the selected range, every outcome."
+    },
+    {
+      "id": 14,
+      "type": "stat",
+      "title": "Failed",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 22,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum(increase(unifi_operator_reconciles_total{namespace=\"$namespace\", pod=~\"$pod\", outcome=\"error\"}[$__range])) or vector(0)",
+          "legendFormat": "__auto",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "description": "Reconciles that ended in an error over the selected range (each is retried with backoff)."
+    },
+    {
+      "id": 15,
+      "type": "stat",
+      "title": "Paused",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 22,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum(increase(unifi_operator_reconciles_total{namespace=\"$namespace\", pod=~\"$pod\", outcome=\"paused\"}[$__range])) or vector(0)",
+          "legendFormat": "__auto",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "description": "Reconciles skipped because the resource is paused."
+    },
+    {
+      "id": 16,
+      "type": "stat",
+      "title": "Console changes",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 22,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum(increase(unifi_operator_external_actions_total{namespace=\"$namespace\", pod=~\"$pod\"}[$__range])) or vector(0)",
+          "legendFormat": "__auto",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "description": "Creates, updates and deletes made on the console over the selected range. Updates are drift being corrected."
+    },
+    {
+      "id": 17,
+      "type": "stat",
+      "title": "Stream errors",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 22,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum(increase(unifi_operator_controller_stream_errors_total{namespace=\"$namespace\", pod=~\"$pod\"}[$__range])) or vector(0)",
+          "legendFormat": "__auto",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "description": "Watch stream errors (not reconcile failures) over the selected range."
+    },
+    {
+      "id": 18,
+      "type": "stat",
+      "title": "p95 duration",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 22,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(unifi_operator_reconcile_duration_seconds_bucket{namespace=\"$namespace\", pod=~\"$pod\"}[$__range])))",
+          "legendFormat": "__auto",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "description": "Over the selected range, all kinds."
+    },
+    {
+      "id": 19,
+      "type": "timeseries",
+      "title": "Reconciles by kind",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum by (kind) (increase(unifi_operator_reconciles_total{namespace=\"$namespace\", pod=~\"$pod\"}[$__rate_interval]))",
+          "legendFormat": "{{kind}}",
           "refId": "A"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "ops",
           "custom": {
-            "fillOpacity": 60,
-            "lineWidth": 1,
+            "fillOpacity": 80,
+            "lineWidth": 0,
             "showPoints": "never",
+            "drawStyle": "bars",
             "stacking": {
               "mode": "normal",
               "group": "A"
@@ -395,7 +1141,9 @@
           },
           "color": {
             "mode": "palette-classic"
-          }
+          },
+          "min": 0,
+          "unit": "short"
         },
         "overrides": []
       },
@@ -409,10 +1157,11 @@
           "mode": "multi",
           "sort": "desc"
         }
-      }
+      },
+      "description": "Reconciles per interval. A poll wave touches every resource once."
     },
     {
-      "id": 8,
+      "id": 20,
       "type": "timeseries",
       "title": "Reconcile duration p95 by kind",
       "datasource": {
@@ -421,7 +1170,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 17,
+        "y": 26,
         "w": 12,
         "h": 8
       },
@@ -431,14 +1180,13 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "histogram_quantile(0.95, sum by (kind, le) (rate(unifi_operator_reconcile_duration_seconds_bucket[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (kind, le) (rate(unifi_operator_reconcile_duration_seconds_bucket{namespace=\"$namespace\", pod=~\"$pod\"}[$__rate_interval])))",
           "legendFormat": "{{kind}}",
           "refId": "A"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "s",
           "custom": {
             "fillOpacity": 10,
             "lineWidth": 1,
@@ -446,7 +1194,9 @@
           },
           "color": {
             "mode": "palette-classic"
-          }
+          },
+          "min": 0,
+          "unit": "s"
         },
         "overrides": []
       },
@@ -463,7 +1213,7 @@
       }
     },
     {
-      "id": 9,
+      "id": 21,
       "type": "timeseries",
       "title": "Reconcile errors by kind and reason",
       "datasource": {
@@ -472,9 +1222,9 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 25,
+        "y": 34,
         "w": 12,
-        "h": 7
+        "h": 8
       },
       "targets": [
         {
@@ -482,22 +1232,28 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum by (kind, reason) (rate(unifi_operator_reconcile_errors_total[$__rate_interval]))",
+          "expr": "sum by (kind, reason) (increase(unifi_operator_reconcile_errors_total{namespace=\"$namespace\", pod=~\"$pod\"}[$__rate_interval])) or vector(0)",
           "legendFormat": "{{kind}} {{reason}}",
           "refId": "A"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "ops",
           "custom": {
-            "fillOpacity": 10,
-            "lineWidth": 1,
-            "showPoints": "never"
+            "fillOpacity": 80,
+            "lineWidth": 0,
+            "showPoints": "never",
+            "drawStyle": "bars",
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
           },
           "color": {
             "mode": "palette-classic"
-          }
+          },
+          "min": 0,
+          "unit": "short"
         },
         "overrides": []
       },
@@ -512,10 +1268,10 @@
           "sort": "desc"
         }
       },
-      "description": "Counted once per failed reconcile, not per retry attempt."
+      "description": "Counted once per failed reconcile, not per retry attempt. Zero is the healthy reading."
     },
     {
-      "id": 10,
+      "id": 22,
       "type": "timeseries",
       "title": "Console changes by kind and action",
       "datasource": {
@@ -524,77 +1280,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 25,
-        "w": 12,
-        "h": 7
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "sum by (kind, action) (increase(unifi_operator_external_actions_total[$__rate_interval]))",
-          "legendFormat": "{{kind}} {{action}}",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "fillOpacity": 60,
-            "lineWidth": 1,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "normal",
-              "group": "A"
-            },
-            "drawStyle": "bars"
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "description": "Creates, updates and deletes made on the console. Updates are drift being corrected: a steady stream means something else is changing the same objects."
-    },
-    {
-      "id": 11,
-      "type": "row",
-      "title": "Resources",
-      "collapsed": false,
-      "gridPos": {
-        "x": 0,
-        "y": 32,
-        "w": 24,
-        "h": 1
-      },
-      "panels": []
-    },
-    {
-      "id": 12,
-      "type": "timeseries",
-      "title": "Resources by kind and Ready status",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 33,
+        "y": 34,
         "w": 12,
         "h": 8
       },
@@ -604,27 +1290,28 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum by (kind, status) (unifi_operator_resources{condition=\"Ready\"})",
-          "legendFormat": "{{kind}} {{status}}",
+          "expr": "sum by (kind, action) (increase(unifi_operator_external_actions_total{namespace=\"$namespace\", pod=~\"$pod\"}[$__rate_interval])) or vector(0)",
+          "legendFormat": "{{kind}} {{action}}",
           "refId": "A"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
           "custom": {
-            "fillOpacity": 60,
-            "lineWidth": 1,
+            "fillOpacity": 80,
+            "lineWidth": 0,
             "showPoints": "never",
+            "drawStyle": "bars",
             "stacking": {
               "mode": "normal",
               "group": "A"
-            },
-            "drawStyle": "bars"
+            }
           },
           "color": {
             "mode": "palette-classic"
-          }
+          },
+          "min": 0,
+          "unit": "short"
         },
         "overrides": []
       },
@@ -638,10 +1325,466 @@
           "mode": "multi",
           "sort": "desc"
         }
+      },
+      "description": "Creates, updates and deletes on the console. A steady stream of updates means something else keeps changing the same objects."
+    },
+    {
+      "id": 23,
+      "type": "row",
+      "title": "Resources",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 42,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 24,
+      "type": "stat",
+      "title": "Managed",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 43,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum(unifi_operator_resources{namespace=\"$namespace\", pod=~\"$pod\", condition=\"Ready\"})",
+          "legendFormat": "__auto",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "description": "Resources the operator watches, every kind."
+    },
+    {
+      "id": 25,
+      "type": "stat",
+      "title": "Ready",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 43,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum(unifi_operator_resources{namespace=\"$namespace\", pod=~\"$pod\", condition=\"Ready\", status=\"true\"})",
+          "legendFormat": "__auto",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
       }
     },
     {
-      "id": 13,
+      "id": 26,
+      "type": "stat",
+      "title": "Not Ready",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 43,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum(unifi_operator_resources{namespace=\"$namespace\", pod=~\"$pod\", condition=\"Ready\", status=\"false\"})",
+          "legendFormat": "__auto",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "description": "Ready=False right now; the table below names them."
+    },
+    {
+      "id": 27,
+      "type": "stat",
+      "title": "Unknown",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 43,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum(unifi_operator_resources{namespace=\"$namespace\", pod=~\"$pod\", condition=\"Ready\", status=\"unknown\"})",
+          "legendFormat": "__auto",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "description": "Ready condition Unknown: usually resources the operator has not reconciled yet."
+    },
+    {
+      "id": 28,
+      "type": "stat",
+      "title": "Provider readiness",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 43,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "unifi_operator_provider_ready{pod=~\"$pod\"}",
+          "legendFormat": "{{namespace}}/{{name}}",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Unavailable",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "Ready",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "description": "1 when the ProviderConfig's console answered the last check."
+    },
+    {
+      "id": 29,
+      "type": "stat",
+      "title": "Network application",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 43,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "unifi_operator_provider_info{pod=~\"$pod\"}",
+          "legendFormat": "{{namespace}}/{{name}}: {{application_version}}",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "name",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "description": "Absent while the provider is unreachable."
+    },
+    {
+      "id": 30,
+      "type": "bargauge",
+      "title": "Ready by kind",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 47,
+        "w": 8,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum by (kind) (unifi_operator_resources{namespace=\"$namespace\", pod=~\"$pod\", condition=\"Ready\", status=\"true\"})",
+          "legendFormat": "{{kind}}",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          },
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "showUnfilled": true,
+        "namePlacement": "left",
+        "sizing": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "description": "Resources with Ready=True per kind."
+    },
+    {
+      "id": 31,
       "type": "table",
       "title": "Resources not Ready",
       "datasource": {
@@ -649,10 +1792,10 @@
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
-        "x": 12,
-        "y": 33,
-        "w": 12,
-        "h": 8
+        "x": 8,
+        "y": 47,
+        "w": 16,
+        "h": 9
       },
       "targets": [
         {
@@ -660,7 +1803,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "unifi_operator_resource_condition{condition=\"Ready\"} == 0",
+          "expr": "unifi_operator_resource_condition{pod=~\"$pod\", condition=\"Ready\"} == 0",
           "legendFormat": "",
           "refId": "A",
           "instant": true,
@@ -680,7 +1823,7 @@
           }
         ]
       },
-      "description": "Resources whose Ready condition is False right now. Resources without a Ready condition yet do not appear.",
+      "description": "Resources whose Ready condition is False right now. Resources without a Ready condition yet do not appear; their status message says why.",
       "transformations": [
         {
           "id": "organize",
@@ -707,18 +1850,18 @@
       ]
     },
     {
-      "id": 14,
-      "type": "stat",
-      "title": "Provider readiness",
+      "id": 32,
+      "type": "timeseries",
+      "title": "Ready resources by kind",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
         "x": 0,
-        "y": 41,
+        "y": 56,
         "w": 12,
-        "h": 5
+        "h": 8
       },
       "targets": [
         {
@@ -726,76 +1869,52 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "unifi_operator_provider_ready",
-          "legendFormat": "{{namespace}}/{{name}}",
-          "refId": "A",
-          "instant": true,
-          "range": false
+          "expr": "sum by (kind) (unifi_operator_resources{namespace=\"$namespace\", pod=~\"$pod\", condition=\"Ready\", status=\"true\"})",
+          "legendFormat": "{{kind}}",
+          "refId": "A"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "Unavailable",
-                  "color": "red"
-                },
-                "1": {
-                  "text": "Ready",
-                  "color": "green"
-                }
-              }
-            }
-          ],
-          "color": {
-            "mode": "thresholds"
+          "custom": {
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never"
           },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 1
-              }
-            ]
-          }
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "unit": "short"
         },
         "overrides": []
       },
       "options": {
-        "colorMode": "background",
-        "graphMode": "none",
-        "textMode": "value_and_name",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
         }
       },
-      "description": "1 when the ProviderConfig's console answered the last check."
+      "description": "A drop is resources leaving Ready (or being deleted); a rise is new ones becoming Ready."
     },
     {
-      "id": 15,
-      "type": "stat",
-      "title": "Network application version",
+      "id": 33,
+      "type": "timeseries",
+      "title": "Oldest reconcile by kind",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
         "x": 12,
-        "y": 41,
+        "y": 56,
         "w": 12,
-        "h": 5
+        "h": 8
       },
       "targets": [
         {
@@ -803,51 +1922,54 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "unifi_operator_provider_info",
-          "legendFormat": "{{namespace}}/{{name}}: {{application_version}}",
-          "refId": "A",
-          "instant": true,
-          "range": false
+          "expr": "time() - min by (kind) (unifi_operator_resource_last_reconcile_timestamp_seconds{pod=~\"$pod\"})",
+          "legendFormat": "{{kind}}",
+          "refId": "A"
         }
       ],
       "fieldConfig": {
         "defaults": {
+          "custom": {
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never"
+          },
           "color": {
-            "mode": "fixed",
-            "fixedColor": "text"
-          }
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "unit": "s"
         },
         "overrides": []
       },
       "options": {
-        "colorMode": "none",
-        "graphMode": "none",
-        "textMode": "name",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
         }
       },
-      "description": "Absent while the provider is unreachable."
+      "description": "How long ago the least recently reconciled resource of each kind completed a reconcile. Should stay under the poll interval; a climbing line is a resource that is no longer being reconciled."
     },
     {
-      "id": 16,
+      "id": 34,
       "type": "row",
       "title": "Pod",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 46,
+        "y": 64,
         "w": 24,
         "h": 1
       },
       "panels": []
     },
     {
-      "id": 17,
+      "id": 35,
       "type": "timeseries",
       "title": "CPU",
       "datasource": {
@@ -856,7 +1978,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 47,
+        "y": 65,
         "w": 6,
         "h": 7
       },
@@ -873,7 +1995,6 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
           "custom": {
             "fillOpacity": 10,
             "lineWidth": 1,
@@ -881,7 +2002,9 @@
           },
           "color": {
             "mode": "palette-classic"
-          }
+          },
+          "min": 0,
+          "unit": "short"
         },
         "overrides": []
       },
@@ -898,7 +2021,7 @@
       }
     },
     {
-      "id": 18,
+      "id": 36,
       "type": "timeseries",
       "title": "Memory working set",
       "datasource": {
@@ -907,7 +2030,7 @@
       },
       "gridPos": {
         "x": 6,
-        "y": 47,
+        "y": 65,
         "w": 6,
         "h": 7
       },
@@ -924,7 +2047,6 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "bytes",
           "custom": {
             "fillOpacity": 10,
             "lineWidth": 1,
@@ -932,7 +2054,9 @@
           },
           "color": {
             "mode": "palette-classic"
-          }
+          },
+          "min": 0,
+          "unit": "bytes"
         },
         "overrides": []
       },
@@ -949,7 +2073,7 @@
       }
     },
     {
-      "id": 19,
+      "id": 37,
       "type": "timeseries",
       "title": "Network",
       "datasource": {
@@ -958,7 +2082,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 47,
+        "y": 65,
         "w": 6,
         "h": 7
       },
@@ -984,7 +2108,6 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "Bps",
           "custom": {
             "fillOpacity": 10,
             "lineWidth": 1,
@@ -992,7 +2115,9 @@
           },
           "color": {
             "mode": "palette-classic"
-          }
+          },
+          "min": 0,
+          "unit": "Bps"
         },
         "overrides": []
       },
@@ -1009,7 +2134,7 @@
       }
     },
     {
-      "id": 20,
+      "id": 38,
       "type": "timeseries",
       "title": "Container restarts",
       "datasource": {
@@ -1018,7 +2143,7 @@
       },
       "gridPos": {
         "x": 18,
-        "y": 47,
+        "y": 65,
         "w": 6,
         "h": 7
       },
@@ -1035,7 +2160,6 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
           "custom": {
             "fillOpacity": 10,
             "lineWidth": 1,
@@ -1043,7 +2167,9 @@
           },
           "color": {
             "mode": "palette-classic"
-          }
+          },
+          "min": 0,
+          "unit": "short"
         },
         "overrides": []
       },
