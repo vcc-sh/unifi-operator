@@ -65,6 +65,7 @@ nav:
   - Secrets: secrets.md
   - Examples: examples.md
   - Operating: operating.md
+  - Metrics: metrics.md
   - Reference:
       - Schemas and editor support: schemas.md
       - CRD reference: reference.md

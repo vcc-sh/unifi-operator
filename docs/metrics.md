@@ -1,0 +1,118 @@
+# Metrics
+
+The operator exposes Prometheus metrics for the console API traffic it generates, the reconciles
+it runs and the state of the resources it manages, and the chart can install the pieces that
+turn them into a dashboard and alerts.
+
+## Enabling
+
+The operator always serves metrics; what the chart installs beyond the Service is opt-in,
+because each object needs something the cluster may not have:
+
+```yaml
+http:
+  port: 8080                 # /metrics, /healthz and /readyz; a ClusterIP Service always exposes it
+monitoring:
+  serviceMonitor:
+    enabled: true            # needs the Prometheus Operator CRDs
+    interval: 30s
+    labels: {}               # whatever your Prometheus selects ServiceMonitors by
+  dashboard:
+    enabled: true            # a ConfigMap for the Grafana sidecar
+    label: grafana_dashboard
+    labelValue: "1"
+    annotations: {}          # for example the sidecar's folder annotation
+  prometheusRule:
+    enabled: true            # needs the Prometheus Operator CRDs
+    labels: {}
+```
+
+Without the Prometheus Operator, scrape the Service's `http` port at `/metrics` with your own
+configuration. The ServiceMonitor sets `honorLabels: true`: the provider and per-resource
+series carry the *resource's* `namespace`, and without it Prometheus would rename that label to
+`exported_namespace` in favour of the pod's. Do the same in a hand-written scrape config.
+
+## Endpoints
+
+| Path | Answer |
+|---|---|
+| `/metrics` | The registry in OpenMetrics text format. |
+| `/healthz` | `200 ok` while the process runs (the liveness probe). |
+| `/readyz` | `200 ready` once every controller is running; `503 not ready` from the moment shutdown begins, so the Service stops routing to a draining pod (the readiness probe). |
+
+The address is `--http-addr` / `UNIFI_OPERATOR_HTTP_ADDR` (default `0.0.0.0:8080`; the chart
+derives it from `http.port`). A bind failure is a startup error: the pod restarts rather than
+running without metrics.
+
+## Metrics
+
+Everything is prefixed `unifi_operator_`. Names and labels are a contract that dashboards and
+alerts match on: new series are added, existing ones are never renamed.
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `reconciles_total` | counter | `kind`, `outcome` ∈ `ok`, `error`, `paused` | Every reconcile, by how it ended. |
+| `reconcile_duration_seconds` | histogram | `kind` | How long a reconcile took, paused ones included. |
+| `reconcile_errors_total` | counter | `kind`, `reason` | Failed reconciles; `reason` is the error class (`kube`, `api`, `provider`, `invalid`, `unresolved_ref`, `unresolved_secret`, `serde`, `finalizer`). Counted once per failed reconcile, not per retry attempt. |
+| `external_actions_total` | counter | `kind`, `action` ∈ `create`, `update`, `delete` | Console objects the operator changed. |
+| `resources` | gauge | `kind`, `condition` ∈ `Ready`, `Synced`, `UpToDate`, `status` ∈ `true`, `false`, `unknown` | How many resources of a kind have each condition in each state. Every combination is present, zero included. |
+| `resource_condition` | gauge 0/1 | `kind`, `namespace`, `name`, `condition` | One resource's condition: 1 for True, 0 for False. Absent while the condition is Unknown or not yet set. |
+| `resource_last_reconcile_timestamp_seconds` | gauge | `kind`, `namespace`, `name` | Unix time of the resource's last completed reconcile. Removed when the resource leaves the cluster. |
+| `provider_ready` | gauge 0/1 | `namespace`, `name` | Whether the ProviderConfig's console answered the last check. |
+| `provider_info` | gauge 1 | `namespace`, `name`, `application_version` | The console's Network application version. Absent while the provider is unreachable. |
+| `controller_stream_errors_total` | counter | `kind` | Watch stream errors (not reconcile failures). |
+
+The console client's series sit under `unifi_operator_http_client_`:
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `request_duration_seconds` | histogram | `module`, `method`, `path`, `status_code` | One observation per attempt; `path` is the operation id (`listSites`, `updateNetwork`, …), `status_code` the HTTP status or `error` for a transport failure. |
+| `active_requests` | gauge | `module`, `method`, `path` | Attempts in flight. |
+| `retries_total` | counter | `module`, `method`, `path` | Retried attempts (429 and 5xx on idempotent requests). |
+
+`resources` and `resource_condition` are read from the controllers' caches at scrape time, so
+they are exact and a deleted resource disappears on the next scrape.
+
+## Multi-console
+
+Every ProviderConfig gets its own console client, and that client records under
+`module="<namespace>/<name>"` of the ProviderConfig. With several consoles the dashboard's
+console-API panels and the rate-limit alert tell you which one is slow or throttling.
+
+## No secrets or console names in labels
+
+Labels never carry a URL, a console id, a site name, a console object's name or anything from
+a Secret. The only console-derived label value is `application_version`, a bounded version
+string. Resource `namespace` and `name` are Kubernetes names you chose.
+
+## Dashboard
+
+`monitoring.dashboard.enabled` installs a ConfigMap holding the **UniFi Operator** dashboard
+(uid `unifi-operator`) for the Grafana sidecar to pick up. It has a data source variable and
+namespace/pod variables, and four rows:
+
+1. **Console API.** Request rate by operation and status, p50/p95/p99 latency, 429 and retry
+   rates, in-flight requests per provider. A rising 429 rate with retries following it is the
+   console throttling you; a latency step is the console, not the operator.
+2. **Reconciles.** Rate by kind and outcome, p95 duration by kind, errors by reason, and
+   console changes by kind and action. Updates are drift being corrected: a steady stream of
+   them means something else keeps changing the same objects.
+3. **Resources.** Ready counts by kind, a table of the resources that are not Ready right now,
+   provider readiness and the Network application version.
+4. **Pod.** CPU, memory working set, network and container restarts (needs cAdvisor and
+   kube-state-metrics series, as in kube-prometheus-stack).
+
+## Alerts
+
+`monitoring.prometheusRule.enabled` installs one rule group, `unifi-operator`:
+
+| Alert | Fires when | What it means |
+|---|---|---|
+| `UnifiOperatorDown` (critical) | `up == 0` for 5 m | The pod is not being scraped: crashed, not Ready, or the ServiceMonitor is not selected by your Prometheus. |
+| `UnifiOperatorProviderUnavailable` | `provider_ready == 0` for 10 m | The console behind a ProviderConfig has not answered: unreachable, rejecting the API key, or the Secret is missing. Nothing using that provider is being reconciled. |
+| `UnifiOperatorResourcesNotReady` | `resources{condition="Ready",status="false"} > 0` for 30 m | Resources have been `Ready=False` for half an hour. `kubectl get <kind> -A` and the status message say why ([operating](operating.md#troubleshooting)). |
+| `UnifiOperatorReconcileErrors` | any `reconcile_errors_total` rate for 15 m | Reconciles keep failing with the same reason; the `reason` label narrows it, the logs name the resource. |
+| `UnifiOperatorRateLimited` | 429 responses for 15 m | The console is throttling the operator. Raise `pollInterval`, or look for another client hammering the same console. |
+
+Thresholds are defaults; edit the rendered PrometheusRule or disable the group and write your
+own against the same series.

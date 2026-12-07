@@ -11,8 +11,8 @@ A Rust workspace with three crates and a Helm chart:
 |---|---|---|
 | `crates/unifi-api` | Library | Hand-written transport (`src/client.rs`: `Client::execute`/`collect_all`, retry and metrics middleware) over `types` and one `op::*` struct per operation (named after the `operationId`), both **generated at build time** from `crates/unifi-api/specs/` (Ubiquiti's OpenAPI document, vendored unmodified). `build.rs` (progenitor for `types`, its own generator for `op`, which panics on a document shape it does not handle) adjusts the document in memory and adds the `Spec…` twins with `…Ref`/`…SecretRef` fields. Never edit generated types; change `build.rs`. |
 | `crates/unifictl` | Binary | `info`, `sites`, `export`, `import`. `import` is a thin CLI over `unifi_operator::import`. |
-| `crates/unifi-operator` | Binary + library | CRDs (`crd/`, `kinds/`), controllers (`reconcile.rs`, `provider.rs`), reference and secret resolution (`refs.rs`, `secrets.rs`), the import logic. `unifi-operator crds` prints the CRDs. |
-| `charts/unifi-operator` | Helm chart | `templates/crds.yaml` is **generated** by `scripts/check-crds.sh --write` and checked in CI. |
+| `crates/unifi-operator` | Binary + library | CRDs (`crd/`, `kinds/`), controllers (`reconcile.rs`, `provider.rs`), reference and secret resolution (`refs.rs`, `secrets.rs`), metrics (`metrics.rs`: the registry and families; `metrics/resources.rs`: the collector over the reflector stores), the HTTP side (`http.rs`: `/metrics`, `/healthz`, `/readyz`), the import logic. `unifi-operator crds` prints the CRDs. |
+| `charts/unifi-operator` | Helm chart | `templates/crds.yaml` is **generated** by `scripts/check-crds.sh --write` and checked in CI. `dashboards/unifi-operator.json` is the Grafana dashboard the gated ConfigMap ships; `check::helm` renders every `monitoring.*` flag on and validates it with `scripts/check-dashboard.py`. |
 | `docs/` | mkdocs site | Published to GitLab Pages. `reference.md` and `schemas/` are generated in CI, not committed. |
 
 `docs/DESIGN.md` records the decisions (Crossplane conventions, why the Integration API, the
@@ -52,6 +52,9 @@ for `fmt` only; the code builds on stable 1.91 or later.
   hand-written mappings, newtypes at boundaries (`ApiKey`, `ConsoleAddress`).
 - **A console object is never created twice.** The create bracket annotations and
   `CreateIncomplete` exist for that; do not weaken them to make a test easier.
+- **Metric names and labels are a public contract.** Dashboards and alerts match on them: add
+  series, never rename one, and never put a URL, console id, console name or Secret value in a
+  label (`docs/metrics.md` lists what exists).
 - **Every delete is opt-in.** `deletionPolicy` defaults to `Orphan`; cleanup only deletes when
   the policy *and* `managementPolicies` allow it *and* the kind supports create.
 
