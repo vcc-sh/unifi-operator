@@ -7,3 +7,18 @@ appVersion: "0.1.0"
 home: https://github.com/vcc-sh/unifi-operator
 sources:
   - https://github.com/vcc-sh/unifi-operator
+keywords:
+  - unifi
+  - ubiquiti
+  - networking
+  - operator
+  - gitops
+annotations:
+  artifacthub.io/category: networking
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/operator: "true"
+  artifacthub.io/links: |
+    - name: Documentation
+      url: https://vcc-sh.github.io/unifi-operator/
+    - name: Getting started
+      url: https://vcc-sh.github.io/unifi-operator/getting-started/
