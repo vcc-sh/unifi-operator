@@ -37,6 +37,9 @@ plugins:
   - git-revision-date-localized:
       type: date
       fallback_to_build_date: true
+      # Generated in CI, never committed, so there is no git history to read.
+      exclude:
+        - reference.md
 
 markdown_extensions:
   - admonition
