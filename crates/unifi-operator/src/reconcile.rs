@@ -42,12 +42,16 @@ use crate::{
         ProviderConfig, ProviderConfigRef, Reason, merge_conditions,
     },
     kinds::{AclRule, FirewallPolicy, FirewallZone, KubeResolver, Network, TrafficMatchingList},
+    metrics::Metrics,
     provider::Providers,
     refs::{RefKind, diff, kind_for, references, resolve_refs},
     secrets::{KubeSecretResolver, Sensitive, resolve_secret_refs},
 };
 
-#[derive(Debug, thiserror::Error)]
+/// The `IntoStaticStr` form (snake_case variant name) is the `reason` label of
+/// `unifi_operator_reconcile_errors_total`: a public contract, so variants are renamed with care.
+#[derive(Debug, thiserror::Error, strum::IntoStaticStr)]
+#[strum(serialize_all = "snake_case")]
 pub enum Error {
     #[error("kubernetes: {0}")]
     Kube(#[from] kube::Error),
@@ -87,6 +91,7 @@ pub struct Context {
     pub kube: kube::Client,
     pub providers: Providers,
     pub default_poll: Duration,
+    pub metrics: Arc<Metrics>,
     /// Consecutive failures per object, for [`error_policy`]'s backoff. Never held across an
     /// await, hence a plain mutex.
     failures: Mutex<HashMap<String, u32>>,
@@ -98,6 +103,7 @@ impl Context {
             kube,
             providers: Providers::default(),
             default_poll,
+            metrics: Metrics::new(),
             failures: Mutex::new(HashMap::new()),
         }
     }

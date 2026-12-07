@@ -3427,6 +3427,8 @@ dependencies = [
  "k8s-openapi",
  "kube",
  "parking_lot 0.12.5",
+ "prometheus-client",
+ "reqwest-metered",
  "schemars 1.2.3",
  "serde",
  "serde_json",
