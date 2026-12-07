@@ -83,7 +83,19 @@ pub enum DeletionPolicy {
 
 /// The conditions every managed resource reports. Sorted in this order in `status.conditions`.
 #[derive(
-    Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord,
+    Clone,
+    Copy,
+    Debug,
+    Deserialize,
+    Serialize,
+    JsonSchema,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    strum::IntoStaticStr,
+    strum::EnumIter,
 )]
 pub enum ConditionType {
     /// The console object exists.
@@ -95,7 +107,20 @@ pub enum ConditionType {
 }
 
 /// `metav1.ConditionStatus`.
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Deserialize,
+    Serialize,
+    JsonSchema,
+    PartialEq,
+    Eq,
+    Hash,
+    strum::IntoStaticStr,
+    strum::EnumIter,
+)]
+#[strum(serialize_all = "lowercase")]
 pub enum ConditionStatus {
     True,
     False,

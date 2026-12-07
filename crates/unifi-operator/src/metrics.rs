@@ -12,6 +12,9 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+pub mod resources;
+
+use kube::runtime::reflector::Store;
 use parking_lot::Mutex;
 use prometheus_client::{
     encoding::{EncodeLabelSet, EncodeLabelValue, LabelValueEncoder, text},
@@ -20,6 +23,8 @@ use prometheus_client::{
 };
 use reqwest_metered::Families;
 use strum::IntoStaticStr;
+
+use crate::{metrics::resources::ResourceCollector, reconcile::ManagedResource};
 
 /// Prefix of every series.
 pub const PREFIX: &str = "unifi_operator";
@@ -54,6 +59,18 @@ impl EncodeLabelValue for ReconcileOutcome {
 }
 
 impl EncodeLabelValue for ExternalAction {
+    fn encode(&self, encoder: &mut LabelValueEncoder) -> fmt::Result {
+        encoder.write_str(self.into())
+    }
+}
+
+impl EncodeLabelValue for crate::crd::ConditionType {
+    fn encode(&self, encoder: &mut LabelValueEncoder) -> fmt::Result {
+        encoder.write_str(self.into())
+    }
+}
+
+impl EncodeLabelValue for crate::crd::ConditionStatus {
     fn encode(&self, encoder: &mut LabelValueEncoder) -> fmt::Result {
         encoder.write_str(self.into())
     }
@@ -121,6 +138,7 @@ pub struct Metrics {
     /// outage removes the old series instead of leaving it at 1 beside the new one.
     provider_versions: Mutex<HashMap<(String, String), String>>,
     controller_stream_errors: Family<KindLabels, Counter>,
+    resources: Arc<ResourceCollector>,
 }
 
 impl Default for Metrics {
@@ -181,6 +199,8 @@ impl Default for Metrics {
             "Controller watch stream errors by kind (not reconcile failures)",
             controller_stream_errors.clone(),
         );
+        let resources = Arc::new(ResourceCollector::default());
+        registry.register_collector(Box::new(resources.clone()));
 
         Self {
             registry,
@@ -194,6 +214,7 @@ impl Default for Metrics {
             provider_info,
             provider_versions: Mutex::new(HashMap::new()),
             controller_stream_errors,
+            resources,
         }
     }
 }
@@ -323,6 +344,12 @@ impl Metrics {
                 })
                 .set(1);
         }
+    }
+
+    /// Read `kind`'s resources from `store` on every scrape (counts by condition, and each
+    /// resource's conditions).
+    pub fn register_store<K: ManagedResource>(&self, store: Store<K>) {
+        self.resources.register(store);
     }
 
     /// A controller's watch stream reported an error that was not a reconcile failure.

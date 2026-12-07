@@ -841,6 +841,7 @@ where
     let referenced = referenced_kinds::<K>();
     info!(kind = K::kind(&()).as_ref(), ?referenced, "watching");
     let mut controller = Controller::new(api, watcher::Config::default());
+    ctx.metrics.register_store(controller.store());
     for kind in referenced {
         controller = match kind {
             RefKind::Network => watch_referenced::<K, Network>(controller, &ctx.kube, kind),
