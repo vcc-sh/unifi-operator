@@ -2,4 +2,4 @@
 # (https://artifacthub.io/docs/topics/repositories/helm-charts/#oci-support). repositoryID is
 # the ID Artifact Hub assigns when the repository is added there; set it to claim ownership
 # and get the verified publisher badge.
-repositoryID: ""
+repositoryID: 5b53e674-f3b6-4f07-89f7-196ac97e5167
