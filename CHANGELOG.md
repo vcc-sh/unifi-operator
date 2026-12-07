@@ -7,11 +7,24 @@ one version.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-07
+
+### Added
+
+- Chart README and icon, shown on Artifact Hub, and the Artifact Hub repository metadata
+  that marks the chart as published by vcc.sh.
+- `CHANGELOG.md` and `SECURITY.md`.
+- Per-crate READMEs; the repository README now tells the operator's story.
+
 ### Changed
 
 - Binaries are statically linked (musl) and the image is built on `distroless/static`, which
   removes the Debian libc, OpenSSL and gcc runtime packages the 0.1.0 image carried and every
-  vulnerability a scanner reported against them.
+  vulnerability a scanner reported against them. Release tarballs are named
+  `*-unknown-linux-musl.tar.gz`.
+- Documentation site, chart and image addresses moved to GitHub and GHCR
+  (`ghcr.io/vcc-sh/unifi-operator`, `oci://ghcr.io/vcc-sh/charts/unifi-operator`).
+- The image manifest list carries only the two platforms, without provenance attestations.
 
 ## [0.1.0] - 2026-12-07
 
@@ -34,5 +47,6 @@ First release.
   binaries for both architectures, and an `install.yaml` for installs without Helm.
 - Documentation site with a generated CRD reference and JSON schemas for editor completion.
 
-[Unreleased]: https://github.com/vcc-sh/unifi-operator/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/vcc-sh/unifi-operator/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/vcc-sh/unifi-operator/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/vcc-sh/unifi-operator/releases/tag/v0.1.0
