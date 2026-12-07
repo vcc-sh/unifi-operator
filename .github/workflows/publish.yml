@@ -154,14 +154,22 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write   # keyless cosign: the workflow's OIDC identity signs the chart
     steps:
       - uses: actions/checkout@v5
       - uses: azure/setup-helm@v4
         with:
           version: v3.19.0
+      - uses: sigstore/cosign-installer@v3
       - run: helm package charts/unifi-operator -d dist/
       - run: echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
-      - run: helm push dist/unifi-operator-*.tgz "$CHART_REGISTRY"
+      - id: push
+        run: |
+          helm push dist/unifi-operator-*.tgz "$CHART_REGISTRY" 2>&1 | tee push.log
+          echo "digest=$(sed -n 's/^Digest: //p' push.log)" >> "$GITHUB_OUTPUT"
+      # Sigstore keyless signature on the chart's OCI digest; Artifact Hub shows it as "signed"
+      # and `cosign verify` checks it against this repository's workflow identity.
+      - run: cosign sign --yes "ghcr.io/${{ github.repository_owner }}/charts/unifi-operator@${{ steps.push.outputs.digest }}"
       # Artifact Hub reads repository metadata from a sibling OCI artifact tagged artifacthub.io.
       - uses: oras-project/setup-oras@v1
       - run: echo "${{ secrets.GITHUB_TOKEN }}" | oras login ghcr.io -u "${{ github.actor }}" --password-stdin

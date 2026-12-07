@@ -96,6 +96,17 @@ Grafana dashboards sidecar; without them the install fails on an unknown kind.
 | `podSecurityContext`, `securityContext` | non-root uid 65532, read-only root filesystem, no capabilities, `RuntimeDefault` seccomp | |
 | `nodeSelector`, `tolerations`, `affinity` | `{}`, `[]`, `{}` | |
 
+## Verifying the chart
+
+Every chart version is signed by the publish workflow with Sigstore. To verify before
+installing:
+
+```sh
+cosign verify ghcr.io/vcc-sh/charts/unifi-operator:0.1.3 \
+  --certificate-identity-regexp '^https://github.com/vcc-sh/unifi-operator/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
 ## Upgrading
 
 The CRDs are templates, so `helm upgrade` updates them with the operator. The operator,
