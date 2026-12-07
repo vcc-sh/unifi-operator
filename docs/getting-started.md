@@ -17,17 +17,26 @@ rest of the site with `unifictl`.
     The chart defaults `image.tag` to `v<appVersion>`, the matching release; set it to `latest`
     or a short commit sha to run a build from the default branch.
 
-=== "From the Helm registry"
+=== "From the chart registry"
 
-    Release tags publish the chart to the project's Helm package registry, channel `stable`:
+    Release tags publish the chart to GHCR as an OCI artifact:
 
     ```sh
-    helm repo add unifi-operator https://gitlab.stephensampson.dev/api/v4/projects/52/packages/helm/stable
-    helm install unifi-operator unifi-operator/unifi-operator \
+    helm install unifi-operator oci://ghcr.io/vcc-sh/charts/unifi-operator \
       --namespace unifi-system --create-namespace
     ```
 
-    The chart's `appVersion` is the image tag, so no tag override is needed.
+    The chart's `appVersion` is the image tag, so no tag override is needed. Add
+    `--version X.Y.Z` to pin a release.
+
+=== "Without Helm"
+
+    Every release carries an `install.yaml`: the namespace, the CRDs, RBAC and the Deployment as
+    the chart renders them with its defaults.
+
+    ```sh
+    kubectl apply -f https://github.com/vcc-sh/unifi-operator/releases/latest/download/install.yaml
+    ```
 
 The chart installs the CRDs as templates (so upgrades update them), a ServiceAccount, a
 ClusterRole limited to the operator's own API group plus `get` on Secrets, and a Deployment
@@ -203,7 +212,7 @@ and enum value, Ubiquiti's own descriptions on hover, and a red underline for a 
 It takes one setting; see [Schemas and editor support](schemas.md).
 
 ```yaml
-# yaml-language-server: $schema=SITE_URL/schemas/network.unifi.vcc.sh/network_v1alpha1.json
+# yaml-language-server: $schema=https://vcc-sh.github.io/unifi-operator/schemas/network.unifi.vcc.sh/network_v1alpha1.json
 apiVersion: network.unifi.vcc.sh/v1alpha1
 kind: Network
 ```

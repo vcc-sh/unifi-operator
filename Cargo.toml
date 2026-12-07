@@ -7,7 +7,7 @@ members  = ["crates/unifi-api", "crates/unifictl", "crates/unifi-operator"]
 version      = "0.1.0"
 edition      = "2024"
 license      = "Apache-2.0"
-repository   = "https://gitlab.stephensampson.dev/homelab/unifi-operator"
+repository   = "https://github.com/vcc-sh/unifi-operator"
 rust-version = "1.91"
 
 [workspace.dependencies]

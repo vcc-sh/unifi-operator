@@ -4,6 +4,6 @@ description: Manage UniFi Network configuration as Kubernetes custom resources
 type: application
 version: 0.1.0
 appVersion: "0.1.0"
-home: https://gitlab.stephensampson.dev/homelab/unifi-operator
+home: https://github.com/vcc-sh/unifi-operator
 sources:
-  - https://gitlab.stephensampson.dev/homelab/unifi-operator
+  - https://github.com/vcc-sh/unifi-operator

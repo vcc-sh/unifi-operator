@@ -22,7 +22,7 @@ server's own `yaml.schemas` setting takes the same map):
 ```json
 {
   "yaml.schemas": {
-    "SITE_URL/schemas/all.json": ["unifi/**/*.yaml"]
+    "https://vcc-sh.github.io/unifi-operator/schemas/all.json": ["unifi/**/*.yaml"]
   }
 }
 ```
@@ -30,15 +30,15 @@ server's own `yaml.schemas` setting takes the same map):
 or per file, as the first line:
 
 ```yaml
-# yaml-language-server: $schema=SITE_URL/schemas/network.unifi.vcc.sh/network_v1alpha1.json
+# yaml-language-server: $schema=https://vcc-sh.github.io/unifi-operator/schemas/network.unifi.vcc.sh/network_v1alpha1.json
 ```
 
-Replace `SITE_URL` with this site's address. Completion, hover documentation and validation
+Completion, hover documentation and validation
 follow, including the `managementPolicies` values and the `…Ref` fields.
 
 **JetBrains (IntelliJ, GoLand, RustRover, PyCharm) with the Kubernetes plugin.** The plugin
 reads CRD manifests directly: Settings → Build, Execution, Deployment → Kubernetes → Schemas →
-**+** → URL → `SITE_URL/crds.yaml`. A downloaded copy of that file works too. Do not point it at
+**+** → URL → `https://vcc-sh.github.io/unifi-operator/crds.yaml`. A downloaded copy of that file works too. Do not point it at
 the chart's `templates/crds.yaml`: that one still carries Helm directives and does not parse.
 Files whose `apiVersion` and `kind` match a CRD then get completion and validation.
 
@@ -47,7 +47,7 @@ Files whose `apiVersion` and `kind` match a CRD then get completion and validati
 ```sh
 kubeconform -strict \
   -schema-location default \
-  -schema-location 'SITE_URL/schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+  -schema-location 'https://vcc-sh.github.io/unifi-operator/schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
   unifi/
 ```
 

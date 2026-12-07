@@ -1,0 +1,129 @@
+# Checks on every pull request and on master. Nothing here publishes; see publish.yml for the
+# image, chart, binaries and release, and the `docs` job below for the documentation site.
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  fmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      # The import options are unstable, hence nightly for fmt only.
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rustfmt
+      - run: cargo fmt --all --check -- --config imports_granularity=crate,group_imports=StdExternalCrate
+
+  clippy-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - run: cargo test --workspace
+
+  udeps:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-udeps
+      - run: cargo udeps --workspace --all-targets
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - run: cargo audit
+
+  # The chart's CRD manifest is generated from the operator binary and committed so the chart is
+  # reviewable; this fails when the two drift (fix with `scripts/check-crds.sh --write`).
+  crds:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: scripts/check-crds.sh
+
+  helm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+      - run: helm lint charts/unifi-operator
+      - run: helm template unifi-operator charts/unifi-operator > /dev/null
+      # With every monitoring object on: the templates render and the dashboard ConfigMap still
+      # carries valid JSON after Helm's indentation.
+      - run: pip install pyyaml
+      - run: >-
+          helm template unifi-operator charts/unifi-operator
+          --set monitoring.serviceMonitor.enabled=true
+          --set monitoring.dashboard.enabled=true
+          --set monitoring.prometheusRule.enabled=true > /tmp/all.yaml
+      - run: python3 scripts/check-dashboard.py /tmp/all.yaml
+
+  # Documentation site: the CRD reference comes from crdoc, the JSON schemas from
+  # scripts/crd-schemas.py, both generated here and never committed. Built strictly on every
+  # run; deployed to GitHub Pages from master by the job after it.
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # git-revision-date-localized reads the history
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install mkdocs-material mkdocs-git-revision-date-localized-plugin pyyaml
+      - name: CRD reference
+        run: |
+          sed -e '/^{{/d' charts/unifi-operator/templates/crds.yaml > /tmp/crds.yaml
+          docker run --rm -v /tmp/crds.yaml:/crds.yaml:ro -v "$PWD/docs:/docs" \
+            ghcr.io/fybrik/crdoc:0.6.2 --resources /crds.yaml --output /docs/reference.md
+          sudo chown "$(id -u)" docs/reference.md
+      - run: python3 scripts/crd-schemas.py charts/unifi-operator/templates/crds.yaml docs/
+      - run: mkdocs build --strict
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  pages:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: [docs]
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

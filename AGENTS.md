@@ -13,7 +13,7 @@ A Rust workspace with three crates and a Helm chart:
 | `crates/unifictl` | Binary | `info`, `sites`, `export`, `import`. `import` is a thin CLI over `unifi_operator::import`. |
 | `crates/unifi-operator` | Binary + library | CRDs (`crd/`, `kinds/`), controllers (`reconcile.rs`, `provider.rs`), reference and secret resolution (`refs.rs`, `secrets.rs`), metrics (`metrics.rs`: the registry and families; `metrics/resources.rs`: the collector over the reflector stores), the HTTP side (`http.rs`: `/metrics`, `/healthz`, `/readyz`), the import logic. `unifi-operator crds` prints the CRDs. |
 | `charts/unifi-operator` | Helm chart | `templates/crds.yaml` is **generated** by `scripts/check-crds.sh --write` and checked in CI. `dashboards/unifi-operator.json` is the Grafana dashboard the gated ConfigMap ships; `check::helm` renders every `monitoring.*` flag on and validates it with `scripts/check-dashboard.py`. |
-| `docs/` | mkdocs site | Published to GitLab Pages. `reference.md` and `schemas/` are generated in CI, not committed. |
+| `docs/` | mkdocs site | Published to GitHub Pages (https://vcc-sh.github.io/unifi-operator/). `reference.md` and `schemas/` are generated in CI, not committed. |
 
 `docs/DESIGN.md` records the decisions (Crossplane conventions, why the Integration API, the
 reconcile algorithm, open questions). `docs/architecture.md` explains the same for users. Read
@@ -29,7 +29,7 @@ scripts/check-crds.sh          # after any change to a CRD type: fails if crds.y
 helm lint charts/unifi-operator
 ```
 
-CI runs all of them on every merge request. The import options are unstable, hence `+nightly`
+CI (`.github/workflows/ci.yml`) runs all of them on every pull request. The import options are unstable, hence `+nightly`
 for `fmt` only; the code builds on stable 1.91 or later.
 
 ## Rules that are not obvious from the code
@@ -79,5 +79,6 @@ README.
 ## Releasing
 
 One version for the workspace, the chart (`version` and `appVersion`) and the tag.
-`scripts/check-release.sh vX.Y.Z` verifies the three agree; the tag pipeline builds binaries
-and image, publishes the chart, and creates the GitLab Release.
+`scripts/check-release.sh vX.Y.Z` verifies the three agree; the publish workflow
+(`.github/workflows/publish.yml`) builds binaries and image, pushes the chart to GHCR, and
+creates the GitHub Release.

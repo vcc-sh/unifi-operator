@@ -11,11 +11,12 @@ The command-line companion. It talks to one console with one API key and does fo
 
 ## Installing
 
-Release tags publish `unifictl` and the operator binary for `x86_64` and `aarch64` Linux to the
-project's package registry and GitLab Release. Or build from source with Rust 1.91 or later:
+Every [GitHub Release](https://github.com/vcc-sh/unifi-operator/releases) carries `unifictl`
+and the operator binary for `x86_64` and `aarch64` Linux as tarballs with checksums. Or build
+from source with Rust 1.91 or later:
 
 ```sh
-cargo install --git <this repository> unifictl
+cargo install --git https://github.com/vcc-sh/unifi-operator unifictl
 ```
 
 ## Connecting

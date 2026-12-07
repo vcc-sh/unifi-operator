@@ -17,7 +17,7 @@ trademarks of Ubiquiti Inc.
 | [`unifi-operator`](crates/unifi-operator) | Kubernetes operator: ten CRDs (`ProviderConfig` plus nine managed kinds) and their controllers; `crds` prints the manifests. |
 | [`charts/unifi-operator`](charts/unifi-operator) | Helm chart: CRDs, RBAC, Deployment. |
 
-**Documentation:** the project's GitLab Pages site (built from `docs/`) has the getting-started
+**Documentation:** [vcc-sh.github.io/unifi-operator](https://vcc-sh.github.io/unifi-operator/) (built from `docs/`) has the getting-started
 guide, architecture diagrams, the `unifictl` and secrets guides, worked examples per kind, and
 the field-by-field CRD reference. [docs/DESIGN.md](docs/DESIGN.md) records the design decisions;
 [AGENTS.md](AGENTS.md) is what to read before changing code.
@@ -58,7 +58,7 @@ are named after the object; firewall policies sharing a name are told apart by t
 The export contains your network's addressing, VLANs and firewall rules. Keep it private.
 
 Documentation, including a field-by-field CRD reference and JSON schemas for editor completion,
-is published from `docs/` to the project's GitLab Pages site (see `docs/schemas.md`).
+is published from `docs/` to [vcc-sh.github.io/unifi-operator](https://vcc-sh.github.io/unifi-operator/) (see `docs/schemas.md`).
 
 ## Operator
 
@@ -168,7 +168,7 @@ Apache-2.0. See [LICENSE](LICENSE).
 
 The operator, `unifictl` and the chart share one version. To release: set `version` in the
 workspace `Cargo.toml` and both `version` and `appVersion` in `charts/unifi-operator/Chart.yaml`,
-merge, then push a `vX.Y.Z` tag. The tag pipeline checks the three agree, builds the binaries for
-both architectures, pushes the image as `<registry>/homelab/unifi-operator:vX.Y.Z`, publishes the
-chart to the project's Helm package registry (`stable` channel) and the binaries to its generic
-package registry, and creates the GitLab Release with links to them.
+merge, then push a `vX.Y.Z` tag. The publish workflow checks the three agree, builds the binaries
+for both architectures, pushes the image as `ghcr.io/vcc-sh/unifi-operator:vX.Y.Z`, publishes the
+chart to `oci://ghcr.io/vcc-sh/charts/unifi-operator`, and creates the GitHub Release with the
+binaries, the chart and an `install.yaml`.

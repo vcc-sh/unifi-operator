@@ -381,6 +381,6 @@ Validate the directory in CI before it reaches the cluster:
 
 ```sh
 kubeconform -strict -schema-location default \
-  -schema-location 'SITE_URL/schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+  -schema-location 'https://vcc-sh.github.io/unifi-operator/schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
   unifi/
 ```

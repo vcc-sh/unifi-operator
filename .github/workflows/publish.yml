@@ -1,0 +1,207 @@
+# What leaves the repository: the image on every push to master (tagged with the short commit
+# sha and `latest`) and, on a release tag vX.Y.Z, the image as vX.Y.Z, the chart on GHCR as an
+# OCI artifact, the binaries for both architectures and a GitHub Release carrying them plus an
+# install.yaml for a chart-less install.
+#
+# The binaries are cross-compiled with cargo-zigbuild against glibc 2.17 so they run on the
+# distroless runtime image (glibc 2.36) and on any current distribution; each architecture's
+# image is built on the host runner from the matching binaries and the two are joined into one
+# manifest list.
+name: Publish
+
+on:
+  push:
+    branches: [master]
+    tags: ["v[0-9]*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  IMAGE: ghcr.io/${{ github.repository }}
+  CHART_REGISTRY: oci://ghcr.io/${{ github.repository_owner }}/charts
+
+jobs:
+  binaries:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu.2.17
+            triple: x86_64-unknown-linux-gnu
+          - target: aarch64-unknown-linux-gnu.2.17
+            triple: aarch64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v5
+      # A release tag must name the version the workspace and the chart carry.
+      - if: startsWith(github.ref, 'refs/tags/v')
+        run: scripts/check-release.sh "${GITHUB_REF_NAME}"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.triple }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.triple }}
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild@0.23.4
+      - run: cargo zigbuild --release --locked --target ${{ matrix.target }} -p unifi-operator -p unifictl
+      - run: |
+          mkdir -p dist/${{ matrix.triple }}
+          cp target/${{ matrix.triple }}/release/unifi-operator target/${{ matrix.triple }}/release/unifictl dist/${{ matrix.triple }}/
+          ls -l dist/${{ matrix.triple }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.triple }}
+          path: dist/${{ matrix.triple }}
+          if-no-files-found: error
+
+  image:
+    needs: [binaries]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            triple: x86_64-unknown-linux-gnu
+          - arch: arm64
+            triple: aarch64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v5
+      # The Dockerfile copies `dist/<bin>`, so stage this architecture's binaries there.
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-${{ matrix.triple }}
+          path: dist
+      - run: chmod +x dist/*
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+      - run: |
+          mkdir -p /tmp/digests
+          echo -n "${{ steps.build.outputs.digest }}" > "/tmp/digests/${{ matrix.arch }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+
+  manifest:
+    needs: [image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      tags: ${{ steps.meta.outputs.tags }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          path: /tmp/digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        env:
+          DOCKER_METADATA_SHORT_SHA_LENGTH: 8
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=sha,prefix=,format=short,enable={{is_default_branch}}
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=tag
+      - run: |
+          set -eu
+          tags=$(printf '%s\n' "${{ steps.meta.outputs.tags }}" | sed 's/^/-t /' | tr '\n' ' ')
+          digests=$(for f in /tmp/digests/*; do printf '%s@%s ' "$IMAGE" "$(cat "$f")"; done)
+          # shellcheck disable=SC2086
+          docker buildx imagetools create $tags $digests
+          docker buildx imagetools inspect "$IMAGE:$(printf '%s\n' "${{ steps.meta.outputs.tags }}" | head -1 | cut -d: -f2)"
+
+  chart:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [manifest]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+      - run: helm package charts/unifi-operator -d dist/
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - run: helm push dist/unifi-operator-*.tgz "$CHART_REGISTRY"
+      # A chart-less install: the Namespace plus everything the chart renders with its defaults
+      # (CRDs included, image pinned to this release).
+      - run: |
+          {
+            printf 'apiVersion: v1\nkind: Namespace\nmetadata:\n  name: unifi-system\n---\n'
+            helm template unifi-operator charts/unifi-operator --namespace unifi-system
+          } > dist/install.yaml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chart
+          path: dist/*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [binaries, chart]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: chart
+          path: release
+      - run: |
+          set -eu
+          version="${GITHUB_REF_NAME#v}"
+          for dir in dist/dist-*; do
+            triple="${dir#dist/dist-}"
+            for bin in unifi-operator unifictl; do
+              chmod +x "$dir/$bin"
+              tar -C "$dir" -czf "release/$bin-$version-$triple.tar.gz" "$bin"
+            done
+          done
+          (cd release && sha256sum -- * > SHA256SUMS)
+          ls -l release
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/* \
+            --title "$GITHUB_REF_NAME" \
+            --notes "Image: \`$IMAGE:$GITHUB_REF_NAME\` (linux/amd64, linux/arm64). Chart: \`helm install unifi-operator $CHART_REGISTRY/unifi-operator --version ${GITHUB_REF_NAME#v}\`. Or \`kubectl apply -f install.yaml\`."
