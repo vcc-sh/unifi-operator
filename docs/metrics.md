@@ -7,7 +7,19 @@ turn them into a dashboard and alerts.
 ## Enabling
 
 The operator always serves metrics; what the chart installs beyond the Service is opt-in,
-because each object needs something the cluster may not have:
+because each object needs something the cluster may not have. Turn the three on at install or
+upgrade time:
+
+```sh
+helm upgrade --install unifi-operator charts/unifi-operator \
+  --namespace unifi-system --create-namespace \
+  --set monitoring.serviceMonitor.enabled=true \
+  --set monitoring.dashboard.enabled=true \
+  --set monitoring.dashboard.annotations.grafana_folder=UniFi \
+  --set monitoring.prometheusRule.enabled=true
+```
+
+or in a values file (`helm upgrade --install ... -f values.yaml`), which also shows the knobs:
 
 ```yaml
 http:
@@ -26,6 +38,13 @@ monitoring:
     enabled: true            # needs the Prometheus Operator CRDs
     labels: {}
 ```
+
+The ServiceMonitor and PrometheusRule need the Prometheus Operator's `monitoring.coreos.com`
+CRDs and a Prometheus that selects them (kube-prometheus-stack selects everything when its
+`*SelectorNilUsesHelmValues` settings are false; otherwise put its selector labels under
+`labels`). The dashboard ConfigMap needs a Grafana dashboards sidecar watching the label; with
+the folder annotation it lands in that folder, without it at Grafana's top level. Argo CD and
+Flux users set the same keys in the Application or HelmRelease values.
 
 Without the Prometheus Operator, scrape the Service's `http` port at `/metrics` with your own
 configuration. The ServiceMonitor sets `honorLabels: true`: the provider and per-resource

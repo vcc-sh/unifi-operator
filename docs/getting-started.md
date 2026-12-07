@@ -50,8 +50,27 @@ kubectl get crds | grep unifi.vcc.sh
 
 The pod is Ready once every controller is running. Its metrics are a port-forward away
 (`kubectl -n unifi-system port-forward svc/unifi-operator 8080` then
-`curl localhost:8080/metrics`); [metrics](metrics.md) covers the ServiceMonitor, dashboard and
-alerts the chart can install.
+`curl localhost:8080/metrics`).
+
+### With monitoring
+
+On a cluster with the Prometheus Operator and a Grafana dashboards sidecar (kube-prometheus-stack
+gives you both), the chart can also install a ServiceMonitor, the Grafana dashboard and the
+alert rules. All three are off by default; turn them on at install time:
+
+```sh
+helm install unifi-operator charts/unifi-operator \
+  --namespace unifi-system --create-namespace \
+  --set monitoring.serviceMonitor.enabled=true \
+  --set monitoring.dashboard.enabled=true \
+  --set monitoring.dashboard.annotations.grafana_folder=UniFi \
+  --set monitoring.prometheusRule.enabled=true
+```
+
+The ServiceMonitor and PrometheusRule need the `monitoring.coreos.com` CRDs; the dashboard
+needs a sidecar watching for the `grafana_dashboard` label (the folder annotation is optional,
+without it the dashboard lands at Grafana's top level). [Metrics](metrics.md) lists every
+series, what the dashboard shows and what each alert means.
 
 ## 2. Connect a console
 
