@@ -352,6 +352,23 @@ impl Metrics {
         self.resources.register(store);
     }
 
+    /// A ProviderConfig left the cluster: drop its series so a stale `provider_ready=0` cannot
+    /// keep an alert firing for an object that no longer exists.
+    pub fn provider_gone(&self, namespace: &str, name: &str) {
+        let key = (namespace.to_string(), name.to_string());
+        self.provider_ready.remove(&ProviderLabels {
+            namespace: namespace.to_string(),
+            name: name.to_string(),
+        });
+        if let Some(version) = self.provider_versions.lock().remove(&key) {
+            self.provider_info.remove(&ProviderInfoLabels {
+                namespace: namespace.to_string(),
+                name: name.to_string(),
+                application_version: version,
+            });
+        }
+    }
+
     /// A controller's watch stream reported an error that was not a reconcile failure.
     pub fn stream_error(&self, kind: impl Into<Cow<'static, str>>) {
         self.controller_stream_errors
@@ -419,6 +436,16 @@ mod tests {
         let out = m.encode().unwrap();
         assert!(!out.contains(r#"application_version="11.1.61""#), "{out}");
         assert!(out.contains(r#"application_version="11.2.0"} 1"#), "{out}");
+    }
+
+    #[test]
+    fn a_gone_provider_has_no_ready_or_info_series() {
+        let m = Metrics::new();
+        m.provider("unifi", "default", true, Some("11.1.61"));
+        m.provider_gone("unifi", "default");
+        let out = m.encode().unwrap();
+        assert!(!out.contains("unifi_operator_provider_ready{"), "{out}");
+        assert!(!out.contains("unifi_operator_provider_info{"), "{out}");
     }
 
     #[test]

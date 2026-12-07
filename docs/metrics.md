@@ -68,7 +68,7 @@ The console client's series sit under `unifi_operator_http_client_`:
 |---|---|---|---|
 | `request_duration_seconds` | histogram | `module`, `method`, `path`, `status_code` | One observation per attempt; `path` is the operation id (`listSites`, `updateNetwork`, …), `status_code` the HTTP status or `error` for a transport failure. |
 | `active_requests` | gauge | `module`, `method`, `path` | Attempts in flight. |
-| `retries_total` | counter | `module`, `method`, `path` | Retried attempts (429 and 5xx on idempotent requests). |
+| `retries_total` | counter | `module`, `method`, `path` | Retried attempts: 408, 5xx and transport failures on non-`POST` requests. A 429 is never retried at this layer; it fails the reconcile (`reason="api"`), which is requeued after the console's `Retry-After`. |
 
 `resources` and `resource_condition` are read from the controllers' caches at scrape time, so
 they are exact and a deleted resource disappears on the next scrape.
@@ -92,8 +92,9 @@ string. Resource `namespace` and `name` are Kubernetes names you chose.
 namespace/pod variables, and four rows:
 
 1. **Console API.** Request rate by operation and status, p50/p95/p99 latency, 429 and retry
-   rates, in-flight requests per provider. A rising 429 rate with retries following it is the
-   console throttling you; a latency step is the console, not the operator.
+   rates, in-flight requests per provider. A rising 429 rate is the console throttling you
+   (each one fails a reconcile, which comes back after `Retry-After`); retries are 408/5xx and
+   transport failures; a latency step is the console, not the operator.
 2. **Reconciles.** Rate by kind and outcome, p95 duration by kind, errors by reason, and
    console changes by kind and action. Updates are drift being corrected: a steady stream of
    them means something else keeps changing the same objects.
@@ -108,7 +109,7 @@ namespace/pod variables, and four rows:
 
 | Alert | Fires when | What it means |
 |---|---|---|
-| `UnifiOperatorDown` (critical) | `up == 0` for 5 m | The pod is not being scraped: crashed, not Ready, or the ServiceMonitor is not selected by your Prometheus. |
+| `UnifiOperatorDown` (critical) | `up == 0` for 5 m | The pod is not answering scrapes: crashed or not Ready. (A ServiceMonitor your Prometheus does not select produces no `up` series at all, so this alert cannot see it; check the targets page once.) |
 | `UnifiOperatorProviderUnavailable` | `provider_ready == 0` for 10 m | The console behind a ProviderConfig has not answered: unreachable, rejecting the API key, or the Secret is missing. Nothing using that provider is being reconciled. |
 | `UnifiOperatorResourcesNotReady` | `resources{condition="Ready",status="false"} > 0` for 30 m | Resources have been `Ready=False` for half an hour. `kubectl get <kind> -A` and the status message say why ([operating](operating.md#troubleshooting)). |
 | `UnifiOperatorReconcileErrors` | any `reconcile_errors_total` rate for 15 m | Reconciles keep failing with the same reason; the `reason` label narrows it, the logs name the resource. |

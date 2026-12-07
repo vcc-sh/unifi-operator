@@ -10,11 +10,11 @@ use futures::StreamExt;
 use k8s_openapi::api::core::v1::Secret;
 use kube::{
     Api, ResourceExt,
-    runtime::{Controller, controller, controller::Action, watcher},
+    runtime::{Controller, controller::Action, watcher},
 };
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
-use tracing::{debug, info, warn};
+use tracing::{info, warn};
 use unifi_api::{ApiKey, Client, ConsoleAddress};
 
 use crate::{
@@ -22,7 +22,7 @@ use crate::{
         Condition, ConditionType, ProviderConfig, ProviderConfigStatus, Reason, merge_conditions,
     },
     metrics::Metrics,
-    reconcile::{Context, Error, ExternalContext, write_status},
+    reconcile::{Context, Error, ExternalContext, observe_stream_item, write_status},
 };
 
 /// Client cache keyed by ProviderConfig; entries expire when the config or Secret changes, or
@@ -143,6 +143,7 @@ impl Providers {
 pub async fn run_provider_controller(ctx: Arc<Context>, shutdown: CancellationToken) {
     info!(kind = "ProviderConfig", "watching");
     let metrics = ctx.metrics.clone();
+    let providers = ctx.clone();
     Controller::new(
         Api::<ProviderConfig>::all(ctx.kube.clone()),
         watcher::Config::default(),
@@ -158,22 +159,13 @@ pub async fn run_provider_controller(ctx: Arc<Context>, shutdown: CancellationTo
     )
     .for_each(|outcome| {
         let metrics = metrics.clone();
+        let providers = providers.clone();
         async move {
-            match outcome {
-                Ok((obj, action)) => debug!(object = %obj, ?action, "reconciled"),
-                // Already logged by the error policy with the retry delay.
-                Err(e @ controller::Error::ReconcilerFailed(..)) => {
-                    debug!(error = %e, "reconcile failed")
-                }
-                // Deleted between the event and the reconcile; nothing to do for it.
-                Err(e @ controller::Error::ObjectNotFound(_)) => {
-                    debug!(error = %e, "object gone")
-                }
-                Err(e) => {
-                    metrics.stream_error("ProviderConfig");
-                    warn!(error = %e, "controller error")
-                }
-            }
+            observe_stream_item(&metrics, "ProviderConfig", &outcome, |gone| {
+                let namespace = gone.namespace.as_deref().unwrap_or_default();
+                metrics.provider_gone(namespace, &gone.name);
+                providers.providers.forget(namespace, &gone.name);
+            });
         }
     })
     .await;

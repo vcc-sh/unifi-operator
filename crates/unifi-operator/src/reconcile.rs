@@ -6,6 +6,7 @@
 //! or only report, as `spec.managementPolicies` allows. The outcome lands in `status`.
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap},
     fmt::Debug,
     future::Future,
@@ -19,7 +20,7 @@ use futures::StreamExt;
 use kube::{
     Api, CustomResourceExt, Resource, ResourceExt,
     api::{Patch, PatchParams},
-    core::NamespaceResourceScope,
+    core::{DynamicObject, NamespaceResourceScope},
     runtime::{
         Controller, controller,
         controller::Action,
@@ -784,6 +785,37 @@ pub fn referenced_kinds<K: ManagedResource>() -> Vec<RefKind> {
     out
 }
 
+/// Log one item of a controller's output stream and record what the metrics need from it.
+///
+/// `ObjectNotFound` is a requeue that outlived its object (a resource deleted inside its poll
+/// interval, or whose finalizer was removed by hand): not an error, but the last chance to drop
+/// the object's series, which `gone` does. Anything else that is not a reconcile failure is a
+/// stream error.
+pub(crate) fn observe_stream_item<K, E>(
+    metrics: &Metrics,
+    kind: impl Into<Cow<'static, str>>,
+    item: &Result<(ObjectRef<K>, Action), controller::Error<Error, E>>,
+    gone: impl FnOnce(&ObjectRef<DynamicObject>),
+) where
+    K: Resource,
+    K::DynamicType: Debug,
+    E: std::error::Error,
+{
+    match item {
+        Ok((obj, action)) => debug!(object = %obj, ?action, "reconciled"),
+        // Already logged by the error policy with the retry delay.
+        Err(e @ controller::Error::ReconcilerFailed(..)) => debug!(error = %e, "reconcile failed"),
+        Err(controller::Error::ObjectNotFound(obj)) => {
+            debug!(object = %obj, "object gone before its requeue");
+            gone(obj);
+        }
+        Err(e) => {
+            metrics.stream_error(kind);
+            warn!(error = %e, "controller error")
+        }
+    }
+}
+
 /// Resources in `store` that reference `(kind, name)` in `namespace`.
 fn dependents<K: ManagedResource>(
     store: &Store<K>,
@@ -880,17 +912,13 @@ where
         .for_each(|outcome| {
             let metrics = metrics.clone();
             async move {
-                match outcome {
-                    Ok((obj, action)) => debug!(object = %obj, ?action, "reconciled"),
-                    // Already logged by the error policy with the retry delay.
-                    Err(e @ controller::Error::ReconcilerFailed(..)) => {
-                        debug!(error = %e, "reconcile failed")
-                    }
-                    Err(e) => {
-                        metrics.stream_error(K::kind(&()));
-                        warn!(error = %e, "controller error")
-                    }
-                }
+                observe_stream_item(&metrics, K::kind(&()), &outcome, |gone| {
+                    metrics.resource_gone(
+                        K::kind(&()),
+                        gone.namespace.as_deref().unwrap_or_default(),
+                        &gone.name,
+                    )
+                });
             }
         })
         .await;
@@ -898,6 +926,8 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::io;
+
     use serde_json::json;
 
     use super::*;
@@ -907,6 +937,42 @@ mod tests {
         let config = kube::Config::new("http://127.0.0.1:1".parse().expect("literal url"));
         let kube = kube::Client::try_from(config).expect("offline client");
         Arc::new(Context::new(kube, Duration::from_secs(300)))
+    }
+
+    #[tokio::test]
+    async fn a_requeue_for_a_deleted_object_is_not_a_stream_error() {
+        let ctx = offline_context();
+        ctx.metrics
+            .resource_reconciled("FirewallZone", "unifi", "iot", SystemTime::now());
+        let gone: Result<(ObjectRef<FirewallZone>, Action), controller::Error<Error, io::Error>> =
+            Err(controller::Error::ObjectNotFound(Box::new(
+                ObjectRef::<FirewallZone>::new("iot")
+                    .within("unifi")
+                    .erase(),
+            )));
+        observe_stream_item(&ctx.metrics, "FirewallZone", &gone, |r| {
+            ctx.metrics.resource_gone(
+                "FirewallZone",
+                r.namespace.as_deref().unwrap_or_default(),
+                &r.name,
+            )
+        });
+        let out = ctx.metrics.encode().unwrap();
+        assert!(!out.contains("controller_stream_errors_total{"), "{out}");
+        assert!(!out.contains(r#"name="iot""#), "{out}");
+
+        let broken: Result<(ObjectRef<FirewallZone>, Action), controller::Error<Error, io::Error>> =
+            Err(controller::Error::QueueError(io::Error::other(
+                "watch broke",
+            )));
+        observe_stream_item(&ctx.metrics, "FirewallZone", &broken, |_| {
+            panic!("a stream error names no object")
+        });
+        let out = ctx.metrics.encode().unwrap();
+        assert!(
+            out.contains(r#"unifi_operator_controller_stream_errors_total{kind="FirewallZone"} 1"#),
+            "{out}"
+        );
     }
 
     #[tokio::test]

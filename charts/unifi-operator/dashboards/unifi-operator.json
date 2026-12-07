@@ -290,7 +290,7 @@
           "sort": "desc"
         }
       },
-      "description": "A sustained 429 rate means the console is throttling the operator; retries follow Retry-After."
+      "description": "A sustained 429 rate means the console is throttling the operator: each 429 fails a reconcile, which is requeued after Retry-After. Retries are 408/5xx and transport failures on non-POST requests."
     },
     {
       "id": 5,
