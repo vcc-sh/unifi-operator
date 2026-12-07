@@ -35,7 +35,7 @@ use anyhow::{Context, Result};
 use clap::Args;
 use serde_json::{Value, json};
 use tracing::{info, warn};
-use unifi_api::{ApiResponse, Client, collect_all, redact, types};
+use unifi_api::{Client, op, redact, types};
 use uuid::Uuid;
 
 /// Where a response the client could not decode is kept, next to the export.
@@ -116,10 +116,6 @@ struct SiteExporter<'a> {
 }
 
 impl SiteExporter<'_> {
-    fn raw(&self) -> &unifi_api::generated::Client {
-        self.client.raw()
-    }
-
     async fn export_all(&self, w: &mut Writer, include_devices: bool) -> Result<()> {
         self.networks(w).await?;
         self.wifi(w).await?;
@@ -138,27 +134,23 @@ impl SiteExporter<'_> {
     }
 
     async fn networks(&self, w: &mut Writer) -> Result<()> {
-        let overview = collect_all(|offset, limit| {
-            self.raw()
-                .get_networks_overview_page()
-                .site_id(self.site)
-                .offset(offset)
-                .limit(limit)
-                .send()
-                .api()
-        })
-        .await
-        .context("list networks")?;
+        let overview = self
+            .client
+            .collect_all(op::GetNetworksOverviewPage {
+                site_id: self.site,
+                query: Default::default(),
+            })
+            .await
+            .context("list networks")?;
         let mut objects = Vec::with_capacity(overview.len());
         for n in overview {
             let id = id_of(&serde_json::to_value(&n)?)?;
             let details: types::NetworkDetails = self
-                .raw()
-                .get_network_details()
-                .site_id(self.site)
-                .network_id(id)
-                .send()
-                .api()
+                .client
+                .execute(op::GetNetworkDetails {
+                    site_id: self.site,
+                    network_id: id,
+                })
                 .await
                 .with_context(|| format!("network {id}"))?;
             objects.push(serde_json::to_value(details)?);
@@ -167,27 +159,23 @@ impl SiteExporter<'_> {
     }
 
     async fn wifi(&self, w: &mut Writer) -> Result<()> {
-        let overview = collect_all(|offset, limit| {
-            self.raw()
-                .get_wifi_broadcast_page()
-                .site_id(self.site)
-                .offset(offset)
-                .limit(limit)
-                .send()
-                .api()
-        })
-        .await
-        .context("list wifi broadcasts")?;
+        let overview = self
+            .client
+            .collect_all(op::GetWifiBroadcastPage {
+                site_id: self.site,
+                query: Default::default(),
+            })
+            .await
+            .context("list wifi broadcasts")?;
         let mut objects = Vec::with_capacity(overview.len());
         for b in overview {
             let id = id_of(&serde_json::to_value(&b)?)?;
             let details: types::WifiBroadcastDetails = self
-                .raw()
-                .get_wifi_broadcast_details()
-                .site_id(self.site)
-                .wifi_broadcast_id(id)
-                .send()
-                .api()
+                .client
+                .execute(op::GetWifiBroadcastDetails {
+                    site_id: self.site,
+                    wifi_broadcast_id: id,
+                })
                 .await
                 .with_context(|| format!("wifi broadcast {id}"))?;
             objects.push(serde_json::to_value(details)?);
@@ -196,32 +184,26 @@ impl SiteExporter<'_> {
     }
 
     async fn firewall(&self, w: &mut Writer) -> Result<()> {
-        let zones = collect_all(|offset, limit| {
-            self.raw()
-                .get_firewall_zones()
-                .site_id(self.site)
-                .offset(offset)
-                .limit(limit)
-                .send()
-                .api()
-        })
-        .await
-        .context("list firewall zones")?;
+        let zones = self
+            .client
+            .collect_all(op::GetFirewallZones {
+                site_id: self.site,
+                query: Default::default(),
+            })
+            .await
+            .context("list firewall zones")?;
         let zone_names: BTreeMap<Uuid, String> =
             zones.iter().map(|z| (z.id, z.name.clone())).collect();
         w.write_collection(self.dir.join("firewall/zones"), to_values(&zones)?)?;
 
-        let policies = collect_all(|offset, limit| {
-            self.raw()
-                .get_firewall_policies()
-                .site_id(self.site)
-                .offset(offset)
-                .limit(limit)
-                .send()
-                .api()
-        })
-        .await
-        .context("list firewall policies")?;
+        let policies = self
+            .client
+            .collect_all(op::GetFirewallPolicies {
+                site_id: self.site,
+                query: Default::default(),
+            })
+            .await
+            .context("list firewall policies")?;
         // Several policies may share a name (one "Block Internet Out" per zone pair, say); the
         // zone pair tells them apart better than an id does.
         let zone = |policy: &Value, side: &str| -> Option<String> {
@@ -246,13 +228,12 @@ impl SiteExporter<'_> {
         for (src, src_name) in &zone_names {
             for (dst, dst_name) in &zone_names {
                 let ordering = self
-                    .raw()
-                    .get_firewall_policy_ordering()
-                    .site_id(self.site)
-                    .source_firewall_zone_id(*src)
-                    .destination_firewall_zone_id(*dst)
-                    .send()
-                    .api()
+                    .client
+                    .execute(op::GetFirewallPolicyOrdering {
+                        site_id: self.site,
+                        source_firewall_zone_id: *src,
+                        destination_firewall_zone_id: *dst,
+                    })
                     .await
                     .with_context(|| format!("firewall ordering {src_name} -> {dst_name}"))?;
                 let mut value = serde_json::to_value(ordering)?;
@@ -279,40 +260,31 @@ impl SiteExporter<'_> {
     }
 
     async fn dns(&self, w: &mut Writer) -> Result<()> {
-        let policies = collect_all(|offset, limit| {
-            self.raw()
-                .get_dns_policy_page()
-                .site_id(self.site)
-                .offset(offset)
-                .limit(limit)
-                .send()
-                .api()
-        })
-        .await
-        .context("list dns policies")?;
+        let policies = self
+            .client
+            .collect_all(op::GetDnsPolicyPage {
+                site_id: self.site,
+                query: Default::default(),
+            })
+            .await
+            .context("list dns policies")?;
         w.write_collection(self.dir.join("dns"), to_values(&policies)?)
     }
 
     async fn acl(&self, w: &mut Writer) -> Result<()> {
-        let rules = collect_all(|offset, limit| {
-            self.raw()
-                .get_acl_rule_page()
-                .site_id(self.site)
-                .offset(offset)
-                .limit(limit)
-                .send()
-                .api()
-        })
-        .await
-        .context("list acl rules")?;
+        let rules = self
+            .client
+            .collect_all(op::GetAclRulePage {
+                site_id: self.site,
+                query: Default::default(),
+            })
+            .await
+            .context("list acl rules")?;
         w.write_collection(self.dir.join("acl/rules"), to_values(&rules)?)?;
         if !rules.is_empty() {
             let ordering = self
-                .raw()
-                .get_acl_rule_ordering()
-                .site_id(self.site)
-                .send()
-                .api()
+                .client
+                .execute(op::GetAclRuleOrdering { site_id: self.site })
                 .await
                 .context("acl ordering")?;
             w.write(
@@ -324,113 +296,91 @@ impl SiteExporter<'_> {
     }
 
     async fn traffic_matching_lists(&self, w: &mut Writer) -> Result<()> {
-        let lists = collect_all(|offset, limit| {
-            self.raw()
-                .get_traffic_matching_lists()
-                .site_id(self.site)
-                .offset(offset)
-                .limit(limit)
-                .send()
-                .api()
-        })
-        .await
-        .context("list traffic matching lists")?;
+        let lists = self
+            .client
+            .collect_all(op::GetTrafficMatchingLists {
+                site_id: self.site,
+                query: Default::default(),
+            })
+            .await
+            .context("list traffic matching lists")?;
         w.write_collection(self.dir.join("traffic-matching-lists"), to_values(&lists)?)
     }
 
     async fn radius(&self, w: &mut Writer) -> Result<()> {
-        let profiles = collect_all(|offset, limit| {
-            self.raw()
-                .get_radius_profile_overview_page()
-                .site_id(self.site)
-                .offset(offset)
-                .limit(limit)
-                .send()
-                .api()
-        })
-        .await
-        .context("list radius profiles")?;
+        let profiles = self
+            .client
+            .collect_all(op::GetRadiusProfileOverviewPage {
+                site_id: self.site,
+                query: Default::default(),
+            })
+            .await
+            .context("list radius profiles")?;
         w.write_collection(self.dir.join("radius-profiles"), to_values(&profiles)?)
     }
 
     async fn vpn(&self, w: &mut Writer) -> Result<()> {
-        let servers = collect_all(|offset, limit| {
-            self.raw()
-                .get_vpn_server_page()
-                .site_id(self.site)
-                .offset(offset)
-                .limit(limit)
-                .send()
-                .api()
-        })
-        .await
-        .context("list vpn servers")?;
+        let servers = self
+            .client
+            .collect_all(op::GetVpnServerPage {
+                site_id: self.site,
+                query: Default::default(),
+            })
+            .await
+            .context("list vpn servers")?;
         w.write_collection(self.dir.join("vpn/servers"), to_values(&servers)?)?;
-        let tunnels = collect_all(|offset, limit| {
-            self.raw()
-                .get_site_to_site_vpn_tunnel_page()
-                .site_id(self.site)
-                .offset(offset)
-                .limit(limit)
-                .send()
-                .api()
-        })
-        .await
-        .context("list site-to-site vpn tunnels")?;
+        let tunnels = self
+            .client
+            .collect_all(op::GetSiteToSiteVpnTunnelPage {
+                site_id: self.site,
+                query: Default::default(),
+            })
+            .await
+            .context("list site-to-site vpn tunnels")?;
         w.write_collection(self.dir.join("vpn/site-to-site"), to_values(&tunnels)?)
     }
 
     async fn wans(&self, w: &mut Writer) -> Result<()> {
-        let wans = collect_all(|offset, limit| {
-            self.raw()
-                .get_wans_overview_page()
-                .site_id(self.site)
-                .offset(offset)
-                .limit(limit)
-                .send()
-                .api()
-        })
-        .await
-        .context("list wans")?;
+        let wans = self
+            .client
+            .collect_all(op::GetWansOverviewPage {
+                site_id: self.site,
+                query: Default::default(),
+            })
+            .await
+            .context("list wans")?;
         w.write_collection(self.dir.join("wans"), to_values(&wans)?)
     }
 
     async fn device_tags(&self, w: &mut Writer) -> Result<()> {
-        let tags = collect_all(|offset, limit| {
-            self.raw()
-                .get_device_tag_page()
-                .site_id(self.site)
-                .offset(offset)
-                .limit(limit)
-                .send()
-                .api()
-        })
-        .await
-        .context("list device tags")?;
+        let tags = self
+            .client
+            .collect_all(op::GetDeviceTagPage {
+                site_id: self.site,
+                query: Default::default(),
+            })
+            .await
+            .context("list device tags")?;
         w.write_collection(self.dir.join("device-tags"), to_values(&tags)?)
     }
 
     async fn devices(&self, w: &mut Writer) -> Result<()> {
-        let overview = collect_all(|offset, limit| {
-            self.raw()
-                .get_adopted_device_overview_page()
-                .site_id(self.site)
-                .offset(offset)
-                .limit(limit)
-                .send()
-                .api()
-        })
-        .await
-        .context("list devices")?;
+        let overview = self
+            .client
+            .collect_all(op::GetAdoptedDeviceOverviewPage {
+                site_id: self.site,
+                query: Default::default(),
+            })
+            .await
+            .context("list devices")?;
         let mut objects = Vec::with_capacity(overview.len());
         for d in overview {
             let details: types::AdoptedDeviceDetails = self
-                .raw()
-                .get_adopted_device_details()
-                .site_id(self.site)
-                .device_id(d.id)
-                .send()
-                .api()
+                .client
+                .execute(op::GetAdoptedDeviceDetails {
+                    site_id: self.site,
+                    device_id: d.id,
+                })
                 .await
                 .with_context(|| format!("device {}", d.id))?;
             objects.push(serde_json::to_value(details)?);

@@ -94,7 +94,7 @@ unifictl export --insecure --out ./export && git -C ./export diff --stat
 !!! warning "The export is sensitive even without secrets"
     It holds your addressing, VLANs, firewall rules and MAC addresses. Keep it private.
 
-**Undecodable responses.** The client is generated from Ubiquiti's API document. When a console
+**Undecodable responses.** The types the client uses are generated from Ubiquiti's API document. When a console
 answers something the document rules out, the export stops with an error and saves the response,
 redacted, as `_undecodable.json` next to `console.yaml` so it can be reported and the document
 adjusted (see `crates/unifi-api/specs/README.md`, "Known deviations"). A later successful export

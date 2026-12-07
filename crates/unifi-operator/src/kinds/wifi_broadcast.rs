@@ -1,7 +1,7 @@
 //! `WifiBroadcast`: A WiFi network (SSID) and its security configuration. Passphrases come from
 //! Secrets through `passphraseSecretRef`; status redacts them.
 
-use unifi_api::types;
+use unifi_api::{op, types};
 
 use crate::{crd::managed::managed_kind, kinds::crud_external};
 
@@ -19,9 +19,10 @@ managed_kind! {
 crud_external! {
     WifiBroadcast,
     body: types::WifiBroadcastCreateOrUpdate,
-    get: get_wifi_broadcast_details(wifi_broadcast_id),
-    create: create_wifi_broadcast,
-    update: update_wifi_broadcast,
-    delete: delete_wifi_broadcast,
-    list: get_wifi_broadcast_page,
+    id: wifi_broadcast_id,
+    get: op::GetWifiBroadcastDetails,
+    create: op::CreateWifiBroadcast,
+    update: op::UpdateWifiBroadcast,
+    delete: op::DeleteWifiBroadcast { query: Default::default() },
+    list: op::GetWifiBroadcastPage,
 }

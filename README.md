@@ -1,7 +1,7 @@
 # unifi-operator
 
 Rust tooling for the [UniFi Network Integration API](https://developer.ui.com/network/): a
-generated client, a command-line exporter, and a Kubernetes operator that manages UniFi Network
+Rust client, a command-line exporter, and a Kubernetes operator that manages UniFi Network
 configuration as custom resources following [Crossplane](https://www.crossplane.io/)
 managed-resource conventions.
 
@@ -12,7 +12,7 @@ trademarks of Ubiquiti Inc.
 
 | Crate | What it is |
 |---|---|
-| [`unifi-api`](crates/unifi-api) | Client generated from Ubiquiti's OpenAPI document, plus a connection builder, one error type, and pagination. |
+| [`unifi-api`](crates/unifi-api) | Hand-written client over types generated from Ubiquiti's OpenAPI document, with a connection builder, retries, optional metrics, one error type, and pagination. |
 | [`unifictl`](crates/unifictl) | CLI: `info`, `sites`, `export` (every configuration object of a site as a directory of YAML files) and `import` (an export as custom resources that adopt those objects). |
 | [`unifi-operator`](crates/unifi-operator) | Kubernetes operator: ten CRDs (`ProviderConfig` plus nine managed kinds) and their controllers; `crds` prints the manifests. |
 | [`charts/unifi-operator`](charts/unifi-operator) | Helm chart: CRDs, RBAC, Deployment. |
@@ -105,22 +105,30 @@ in the resource's namespace and never written to the resource or its status.
 ## Using the client
 
 ```rust
-use unifi_api::{ApiKey, ApiResponse, Client, ConsoleAddress, collect_all};
+use unifi_api::{ApiKey, Client, ConsoleAddress, op};
 
 let console = ConsoleAddress::parse("https://192.0.2.1")?; // https:// and the API path are inferred
 let client = Client::builder(console, ApiKey::try_new(api_key)?)
     .accept_invalid_certs(true)
     .build()?;
-let site = client.site_id(None).await?;           // the one site of a single-site console
+let site_id = client.site_id(None).await?;        // the one site of a single-site console
 
-let zones = collect_all(|offset, limit| {
-    client.raw().get_firewall_zones().site_id(site).offset(offset).limit(limit).send().api()
-}).await?;
+let zones = client
+    .collect_all(op::GetFirewallZones { site_id, query: Default::default() })
+    .await?;
 ```
 
-`client.raw()` is the generated client: every operation in the API document is a builder named
-after its `operationId`, under `unifi_api::types` are the request and response types. `.api()`
-turns a builder's `send()` into a `Result` with the console's error body decoded.
+Every operation in the API document is a struct in `unifi_api::op`, named after its `operationId`,
+with its path parameters as fields and its request body and response types attached.
+`client.execute(op)` sends one; `client.collect_all(op)` walks a paged one. The `operationId` is
+the `path` label on the client's metrics. The generator panics at build time on a document shape
+it does not know, so a spec update outside the known shapes fails loudly. The request and
+response types are under `unifi_api::types`. Failures come back as one `Error` type with the
+console's error body decoded. Every method except POST is retried on timeouts, connection
+errors, 408 and 5xx (two retries by default; `ClientBuilder::retry` tunes or disables this). The
+timeout is per attempt, so a retried request can take up to three timeouts plus backoff. POST is
+never retried, because a create that timed out may already have succeeded. 429 is not retried
+either; the operator honours `Retry-After` itself.
 
 ## Compatibility
 
@@ -148,8 +156,8 @@ The end-to-end test in `crates/unifi-operator/tests/e2e.rs` runs when
 `UNIFI_OPERATOR_E2E_KUBECONFIG` points at a cluster (a throwaway k3s in Docker is enough) and
 mocks the console; without the variable it passes trivially.
 
-The client is regenerated at build time from `crates/unifi-api/specs/`. To move to a newer API
-document, drop the new file in, point `SPEC` in `build.rs` at it, and build; see
+The request and response types are regenerated at build time from
+`crates/unifi-api/specs/`. To move to a newer API document, drop the new file in, point `SPEC` in `build.rs` at it, and build; see
 `crates/unifi-api/specs/README.md`.
 
 ## License

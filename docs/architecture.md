@@ -192,15 +192,24 @@ page covers how to get it into the Secret in the first place.
 ```mermaid
 flowchart LR
     DOC["Ubiquiti's OpenAPI document<br/>(vendored, unmodified)"] --> B["build.rs<br/>adjustments + Spec… twins"]
-    B --> CL["unifi-api<br/>client + types"]
+    B --> CL["unifi-api<br/>generated types + operation structs<br/>hand-written transport"]
     CL --> OP["unifi-operator<br/>CRDs via schemars"]
     OP --> CRD["crds.yaml<br/>(committed, CI-checked)"]
     CRD --> REF["CRD reference<br/>JSON schemas<br/>kubectl explain"]
 ```
 
-The client, the `forProvider` types, the CRD schemas and every field description are derived
+The types the client uses, the `forProvider` types, the CRD schemas and every field description are derived
 from one vendored copy of Ubiquiti's API document. Moving to a new Network release means dropping
 in the new document and building; CI fails if the committed CRDs no longer match the binary.
+Every operation in the document is a struct in `unifi_api::op`, named after its `operationId`, with
+its path parameters as fields and its body and response types attached; `client.execute(op)` sends
+one and `client.collect_all(op)` walks a paged one. The `operationId` is the metrics `path` label,
+and the generator panics at build time on a document shape it does not know. The transport is
+hand-written: a retry layer that retries every method except POST on timeouts, connection errors,
+408 and 5xx. POST is never retried, because a create that timed out may already have succeeded and
+a second POST would duplicate the resource; the reconcile loop owns create retries. 429 is not
+retried at this layer either, so the `Retry-After` handling above applies. The request timeout
+bounds one attempt, so a retried request can take up to three timeouts plus backoff.
 Where a console is known to answer something the document forbids, `build.rs` carries a short,
 documented list of relaxations rather than a patched document. See [Design](DESIGN.md) for why
 and for the open questions.

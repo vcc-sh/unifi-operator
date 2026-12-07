@@ -1,6 +1,6 @@
 //! `AclRule`: A switch ACL rule (IPv4 or MAC).
 
-use unifi_api::types;
+use unifi_api::{op, types};
 
 use crate::{crd::managed::managed_kind, kinds::crud_external};
 
@@ -17,9 +17,10 @@ managed_kind! {
 crud_external! {
     AclRule,
     body: types::AclRuleUpdate,
-    get: get_acl_rule(acl_rule_id),
-    create: create_acl_rule,
-    update: update_acl_rule,
-    delete: delete_acl_rule,
-    list: get_acl_rule_page,
+    id: acl_rule_id,
+    get: op::GetAclRule,
+    create: op::CreateAclRule,
+    update: op::UpdateAclRule,
+    delete: op::DeleteAclRule,
+    list: op::GetAclRulePage,
 }

@@ -96,11 +96,12 @@ macro_rules! crud_external {
     (
         $kind:ident,
         body: $body:ty,
-        get: $get:ident ( $id_setter:ident ),
-        create: $create:ident,
-        update: $update:ident,
-        delete: $delete:ident,
-        list: $list:ident $(,)?
+        id: $id:ident,
+        get: $get:path,
+        create: $create:path,
+        update: $update:path,
+        delete: $delete:path $({ $($delete_extra:tt)* })?,
+        list: $list:path $(,)?
     ) => {
         impl $crate::reconcile::External for $kind {
             type Body = $body;
@@ -109,18 +110,12 @@ macro_rules! crud_external {
                 cx: &$crate::reconcile::ExternalContext,
                 external: &str,
             ) -> Result<Option<::serde_json::Value>, $crate::reconcile::Error> {
-                use ::unifi_api::ApiResponse;
+                // A path fragment cannot head a struct literal; an alias can.
+                type GetOp = $get;
                 let id = $crate::reconcile::uuid(external)?;
-                match cx
-                    .client
-                    .raw()
-                    .$get()
-                    .site_id(cx.site)
-                    .$id_setter(id)
-                    .send()
-                    .api()
-                    .await
-                {
+                match cx.client
+                    .execute(GetOp { site_id: cx.site, $id: id })
+                    .await {
                     Ok(v) => Ok(Some(::serde_json::to_value(v)?)),
                     Err(e) if e.is_not_found() => Ok(None),
                     Err(e) => Err(e.into()),
@@ -131,16 +126,11 @@ macro_rules! crud_external {
                 cx: &$crate::reconcile::ExternalContext,
                 body: ::serde_json::Value,
             ) -> Result<::serde_json::Value, $crate::reconcile::Error> {
-                use ::unifi_api::ApiResponse;
+                // A path fragment cannot head a struct literal; an alias can.
+                type CreateOp = $create;
                 let body: $body = ::serde_json::from_value(body)?;
-                let created = cx
-                    .client
-                    .raw()
-                    .$create()
-                    .site_id(cx.site)
-                    .body(body)
-                    .send()
-                    .api()
+                let created = cx.client
+                    .execute(CreateOp { site_id: cx.site, body })
                     .await?;
                 Ok(::serde_json::to_value(created)?)
             }
@@ -150,18 +140,12 @@ macro_rules! crud_external {
                 external: &str,
                 body: ::serde_json::Value,
             ) -> Result<::serde_json::Value, $crate::reconcile::Error> {
-                use ::unifi_api::ApiResponse;
+                // A path fragment cannot head a struct literal; an alias can.
+                type UpdateOp = $update;
                 let id = $crate::reconcile::uuid(external)?;
                 let body: $body = ::serde_json::from_value(body)?;
-                let updated = cx
-                    .client
-                    .raw()
-                    .$update()
-                    .site_id(cx.site)
-                    .$id_setter(id)
-                    .body(body)
-                    .send()
-                    .api()
+                let updated = cx.client
+                    .execute(UpdateOp { site_id: cx.site, $id: id, body })
                     .await?;
                 Ok(::serde_json::to_value(updated)?)
             }
@@ -170,18 +154,12 @@ macro_rules! crud_external {
                 cx: &$crate::reconcile::ExternalContext,
                 external: &str,
             ) -> Result<$crate::reconcile::Deletion, $crate::reconcile::Error> {
-                use ::unifi_api::ApiResponse;
+                // A path fragment cannot head a struct literal; an alias can.
+                type DeleteOp = $delete;
                 let id = $crate::reconcile::uuid(external)?;
-                match cx
-                    .client
-                    .raw()
-                    .$delete()
-                    .site_id(cx.site)
-                    .$id_setter(id)
-                    .send()
-                    .api()
-                    .await
-                {
+                match cx.client
+                    .execute(DeleteOp { site_id: cx.site, $id: id, $($($delete_extra)*)? })
+                    .await {
                     Ok(()) => Ok($crate::reconcile::Deletion::Deleted),
                     Err(e) if e.is_not_found() => Ok($crate::reconcile::Deletion::AlreadyGone),
                     Err(e) => Err(e.into()),
@@ -192,18 +170,12 @@ macro_rules! crud_external {
                 cx: &$crate::reconcile::ExternalContext,
                 desired: &::serde_json::Value,
             ) -> Result<Option<::serde_json::Value>, $crate::reconcile::Error> {
-                use ::unifi_api::ApiResponse;
-                let all = ::unifi_api::collect_all(|offset, limit| {
-                    cx.client
-                        .raw()
-                        .$list()
-                        .site_id(cx.site)
-                        .offset(offset)
-                        .limit(limit)
-                        .send()
-                        .api()
-                })
-                .await?;
+                // A path fragment cannot head a struct literal; an alias can.
+                type ListOp = $list;
+                let all = cx
+                    .client
+                    .collect_all(ListOp { site_id: cx.site, query: Default::default() })
+                    .await?;
                 for item in all {
                     let candidate = ::serde_json::to_value(item)?;
                     if $crate::kinds::matches_by_name(desired, &candidate) {
