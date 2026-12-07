@@ -3,10 +3,10 @@
 # OCI artifact, the binaries for both architectures and a GitHub Release carrying them plus an
 # install.yaml for a chart-less install.
 #
-# The binaries are cross-compiled with cargo-zigbuild against glibc 2.17 so they run on the
-# distroless runtime image (glibc 2.36) and on any current distribution; each architecture's
-# image is built on the host runner from the matching binaries and the two are joined into one
-# manifest list.
+# The binaries are cross-compiled with cargo-zigbuild for musl, fully static, so the runtime
+# image is distroless/static (no libc, no OpenSSL, no gcc runtime: nothing for a scanner to
+# flag) and the release tarballs run on any Linux. Each architecture's image is built on the
+# host runner from the matching binaries and the two are joined into one manifest list.
 name: Publish
 
 on:
@@ -32,10 +32,8 @@ jobs:
     strategy:
       matrix:
         include:
-          - target: x86_64-unknown-linux-gnu.2.17
-            triple: x86_64-unknown-linux-gnu
-          - target: aarch64-unknown-linux-gnu.2.17
-            triple: aarch64-unknown-linux-gnu
+          - triple: x86_64-unknown-linux-musl
+          - triple: aarch64-unknown-linux-musl
     steps:
       - uses: actions/checkout@v5
       # A release tag must name the version the workspace and the chart carry.
@@ -53,7 +51,8 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-zigbuild@0.23.4
-      - run: cargo zigbuild --release --locked --target ${{ matrix.target }} -p unifi-operator -p unifictl
+      - run: cargo zigbuild --release --locked --target ${{ matrix.triple }} -p unifi-operator -p unifictl
+      - run: file target/${{ matrix.triple }}/release/unifi-operator | grep -q 'statically linked'
       - run: |
           mkdir -p dist/${{ matrix.triple }}
           cp target/${{ matrix.triple }}/release/unifi-operator target/${{ matrix.triple }}/release/unifictl dist/${{ matrix.triple }}/
@@ -74,9 +73,9 @@ jobs:
       matrix:
         include:
           - arch: amd64
-            triple: x86_64-unknown-linux-gnu
+            triple: x86_64-unknown-linux-musl
           - arch: arm64
-            triple: aarch64-unknown-linux-gnu
+            triple: aarch64-unknown-linux-musl
     steps:
       - uses: actions/checkout@v5
       # The Dockerfile copies `dist/<bin>`, so stage this architecture's binaries there.

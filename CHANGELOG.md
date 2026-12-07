@@ -7,6 +7,12 @@ one version.
 
 ## [Unreleased]
 
+### Changed
+
+- Binaries are statically linked (musl) and the image is built on `distroless/static`, which
+  removes the Debian libc, OpenSSL and gcc runtime packages the 0.1.0 image carried and every
+  vulnerability a scanner reported against them.
+
 ## [0.1.0] - 2026-12-07
 
 First release.

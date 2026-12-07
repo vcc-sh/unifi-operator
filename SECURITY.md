@@ -28,6 +28,8 @@ The latest minor release receives fixes. There are no backports.
 ## Supply chain
 
 Release binaries and images are built by the publish workflow in this repository from a
-tagged commit; the image is a distroless base with the binaries copied in, running as a
-non-root user. `cargo audit` runs on every pull request. Releases carry SHA-256 sums of the
+tagged commit. The binaries are statically linked (musl) and the image is
+`distroless/static` with them copied in, running as a non-root user: no libc, OpenSSL or
+other distribution packages are in the image, so a scan of it reports the Rust dependencies
+and nothing else. `cargo audit` runs on every pull request. Releases carry SHA-256 sums of the
 binaries.
