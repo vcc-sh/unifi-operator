@@ -168,7 +168,9 @@ jobs:
           helm push dist/unifi-operator-*.tgz "$CHART_REGISTRY" 2>&1 | tee push.log
           echo "digest=$(sed -n 's/^Digest: //p' push.log)" >> "$GITHUB_OUTPUT"
       # Sigstore keyless signature on the chart's OCI digest; Artifact Hub shows it as "signed"
-      # and `cosign verify` checks it against this repository's workflow identity.
+      # and `cosign verify` checks it against this repository's workflow identity. cosign reads
+      # Docker's credential store, not Helm's, so it needs its own login to push the signature.
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | cosign login ghcr.io -u "${{ github.actor }}" --password-stdin
       - run: cosign sign --yes "ghcr.io/${{ github.repository_owner }}/charts/unifi-operator@${{ steps.push.outputs.digest }}"
       # Artifact Hub reads repository metadata from a sibling OCI artifact tagged artifacthub.io.
       - uses: oras-project/setup-oras@v1
