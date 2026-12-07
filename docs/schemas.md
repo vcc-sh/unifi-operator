@@ -37,9 +37,10 @@ Replace `SITE_URL` with this site's address. Completion, hover documentation and
 follow, including the `managementPolicies` values and the `…Ref` fields.
 
 **JetBrains (IntelliJ, GoLand, RustRover, PyCharm) with the Kubernetes plugin.** The plugin
-reads CRD manifests directly: Settings → Languages & Frameworks → Kubernetes → Custom Resource
-Definitions → add `SITE_URL/crds.yaml` (a URL or a downloaded copy). Files whose `apiVersion`
-and `kind` match a CRD then get completion and validation.
+reads CRD manifests directly: Settings → Build, Execution, Deployment → Kubernetes → Schemas →
+**+** → URL → `SITE_URL/crds.yaml`. A downloaded copy of that file works too. Do not point it at
+the chart's `templates/crds.yaml`: that one still carries Helm directives and does not parse.
+Files whose `apiVersion` and `kind` match a CRD then get completion and validation.
 
 ## Validation in CI
 
