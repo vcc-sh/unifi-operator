@@ -7,6 +7,11 @@ one version.
 
 ## [Unreleased]
 
+### Added
+
+- `values.schema.json` in the chart: Helm rejects unknown keys and wrong types at install.
+- The chart on GHCR is signed with Sigstore (keyless, from the publish workflow's identity).
+
 ## [0.1.2] - 2026-12-07
 
 ### Changed
