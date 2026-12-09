@@ -7,6 +7,12 @@ one version.
 
 ## [Unreleased]
 
+### Added
+
+- The chart's changelog on Artifact Hub: the publish workflow writes this file's section for the
+  release into the `artifacthub.io/changes` annotation, and a release without a section fails
+  the version check.
+
 ## [0.1.3] - 2026-12-07
 
 ### Added

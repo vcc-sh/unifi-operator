@@ -17,4 +17,7 @@ for pair in "workspace=$workspace" "chart version=$chart" "chart appVersion=$app
     echo "$tag names $version but ${pair%=*} is ${pair#*=}"; status=1
   fi
 done
+# Artifact Hub's changelog comes from CHANGELOG.md at package time; a release without a section
+# would publish a chart with no changelog.
+python3 scripts/chart-changes.py "$version" --check || status=1
 exit $status

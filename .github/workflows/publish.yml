@@ -161,6 +161,10 @@ jobs:
         with:
           version: v3.19.0
       - uses: sigstore/cosign-installer@v3
+      # Artifact Hub reads a chart version's changelog from the artifacthub.io/changes annotation,
+      # generated here from this release's CHANGELOG.md section so the file stays the one source.
+      - run: pip install pyyaml
+      - run: scripts/chart-changes.py "${GITHUB_REF_NAME#v}"
       - run: helm package charts/unifi-operator -d dist/
       - run: echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
       - id: push

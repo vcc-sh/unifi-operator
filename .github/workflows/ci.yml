@@ -88,6 +88,9 @@ jobs:
           --set monitoring.dashboard.enabled=true
           --set monitoring.prometheusRule.enabled=true > /tmp/all.yaml
       - run: python3 scripts/check-dashboard.py /tmp/all.yaml
+      # The release workflow turns this version's CHANGELOG.md section into the chart's changelog
+      # annotation; a version bump without its entry fails here instead of at tag time.
+      - run: scripts/chart-changes.py "$(awk '$1 == "version:" {print $2}' charts/unifi-operator/Chart.yaml)" --check
 
   # Documentation site: the CRD reference comes from crdoc, the JSON schemas from
   # scripts/crd-schemas.py, both generated here and never committed. Built strictly on every
