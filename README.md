@@ -49,7 +49,7 @@ spec:
 kubectl apply -f iot.yaml
 kubectl get unifi -n unifi-system
 # NAME   READY   SYNCED   UPTODATE   EXTERNAL-NAME                          AGE
-# iot    True    True     True       3a1f…                                  8s
+# iot    True    True     True       3a1f5c2e-7b8d-4e90-a1c2-d3e4f5a6b7c8   8s
 ```
 
 Unofficial. Not affiliated with or endorsed by Ubiquiti Inc. "UniFi" and "Ubiquiti" are
