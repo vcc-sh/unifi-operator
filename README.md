@@ -32,6 +32,7 @@ spec:
     isolationEnabled: true
     internetAccessEnabled: true
     mdnsForwardingEnabled: true
+    cellularBackupEnabled: false
     zoneRef: { name: iot }
     ipv4Configuration:
       autoScaleEnabled: false
@@ -93,9 +94,12 @@ Kubernetes names, so manifests read as configuration rather than a dump of conso
 
 ## Quickstart
 
-Requires UniFi Network **10.1 or later** and an API key, created on the console's
-**Integrations** page (Network → Settings → Control Plane → Integrations on older releases).
-The key inherits the permissions of the account that created it.
+Requires UniFi Network **10.1 or later** on a UniFi OS console (console hardware or
+[UniFi OS Server](https://help.ui.com/hc/en-us/articles/34210126298775)) and an API key, created
+on the console's **Integrations** page (Network → Settings → Control Plane → Integrations on
+older releases). The key inherits the permissions of the account that created it. The legacy
+self-hosted Network Application exposes the Integration API but has no page to create keys, so
+it cannot be used on its own.
 
 ```sh
 helm install unifi-operator oci://ghcr.io/vcc-sh/charts/unifi-operator \

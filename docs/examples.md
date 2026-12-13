@@ -30,6 +30,7 @@ spec:
     isolationEnabled: true
     internetAccessEnabled: true
     mdnsForwardingEnabled: true
+    cellularBackupEnabled: false
     zoneRef: { name: iot }
     ipv4Configuration:
       autoScaleEnabled: false
@@ -43,13 +44,15 @@ spec:
         dnsServerIpAddressesOverride: [10.0.30.1]
 ```
 
-`management: SWITCH` and `UNMANAGED` networks (VLAN-only, no gateway) are also supported; they
-take fewer fields.
+`cellularBackupEnabled` is required by Network 10.6 for gateway-managed networks even on
+consoles without a cellular backup. A `GATEWAY` network also needs a gateway adopted on the
+site; `SWITCH` needs a switch (`deviceId`). `UNMANAGED` networks (VLAN-only, a third-party
+gateway) take only `name`, `enabled` and `vlanId` and work on an empty site.
 
 ## WifiBroadcast
 
-An SSID on that network, WPA2/WPA3 personal, both bands. The passphrase comes from a Secret;
-see [Secrets](secrets.md) for how it gets there.
+An SSID on that network, WPA2 personal. The passphrase comes from a Secret; see
+[Secrets](secrets.md) for how it gets there.
 
 ```yaml
 apiVersion: network.unifi.vcc.sh/v1alpha1
@@ -73,15 +76,17 @@ spec:
       type: SPECIFIC
       networkRef: { name: iot }
     securityConfiguration:
-      type: WPA2_WPA3_PERSONAL
+      type: WPA2_PERSONAL
       passphraseSecretRef: { name: unifi-wifi, key: iot }
 ```
 
 `type: IOT_OPTIMIZED` is the console's preset for devices that struggle with band steering
-and fast roaming: 2.4 GHz only, no band selection. `STANDARD` is the usual choice for people
-and takes `broadcastingFrequenciesGHz` and the roaming options; the [Secrets](secrets.md) page
-has one. The four `…Enabled`/`…LockedTo…` booleans are required by the API; `false` is the
-console's default for each.
+and fast roaming: 2.4 GHz only, no band selection. The console only allows `OPEN`,
+`WPA2_PERSONAL` or `WPA2_ENTERPRISE` security on it and rejects a PMF mode. `STANDARD` is the
+usual choice for people and takes `broadcastingFrequenciesGHz`, the roaming and 802.11k/v
+booleans and, for WPA3-capable security, `pmfMode` and `saeConfiguration`; the
+[Secrets](secrets.md) page has a complete one. The four `…Enabled`/`…LockedTo…` booleans are
+required by the API; `false` is the console's default for each.
 
 ## FirewallZone
 
