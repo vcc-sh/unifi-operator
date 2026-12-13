@@ -92,6 +92,8 @@ This project brings the console into that loop:
 - A console running UniFi Network **10.1 or later** for the write path (networks, zones,
   policies and DNS gained write endpoints in 10.0 and 10.1). Reads work on 9.x with fewer
   endpoints.
+- A **UniFi OS console**: console hardware or UniFi OS Server. The legacy self-hosted Network
+  Application cannot create Integration API keys.
 - An **API key**, created on the console's Integrations page. The key inherits the permissions
   of the account that created it, so a read-only account gives an observe-only key.
 - A Kubernetes cluster and Helm 3.

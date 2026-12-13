@@ -88,7 +88,8 @@ so create it from an account made for the purpose:
 2. Sign in as that account.
 3. Open **Integrations** in the UniFi OS sidebar (UniFi OS 5 and later) or **Network → Settings →
    Control Plane → Integrations** on earlier releases, and **Create API Key**. Name it after
-   the cluster that will hold it.
+   the cluster that will hold it. On UniFi OS Server the page is **Network → Integrations**
+   (`/network/default/integrations`); the OS-level Integrations page refuses local admins.
 4. Copy the key. It is shown once.
 
 Check it from a machine that can reach the console before it goes anywhere near the cluster:
@@ -101,6 +102,14 @@ UNIFI_CONSOLE=https://192.0.2.1 UNIFI_API_KEY_FILE=/path/to/key unifictl info --
 network application 10.1.x
 api document       11.1.61
 ```
+
+!!! note "No console to spare?"
+    [UniFi OS Server](https://help.ui.com/hc/en-us/articles/34210126298775), Ubiquiti's
+    free self-hosted console, is enough for development: install it with
+    `--non-interactive`, skip the UI account, and create the key as above. An empty site
+    accepts `UNMANAGED` networks and Wi-Fi; gateway- and switch-managed networks, firewall
+    zones and policies and DNS policies need the matching device adopted. The legacy
+    self-hosted Network Application exposes the Integration API but cannot create keys.
 
 One key per cluster makes rotation and revocation a matter of deleting the right one. Rotation
 is a new key in the Secret; the operator picks it up on the next reconcile without a restart.

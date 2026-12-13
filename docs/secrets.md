@@ -80,11 +80,23 @@ spec:
     dtimPeriod2gLockedTo3: false
     multicastToUnicastConversionEnabled: false
     uapsdEnabled: false
+    advertiseDeviceName: true
+    bssTransitionEnabled: true
+    arpProxyEnabled: false
     network: { type: SPECIFIC, networkRef: { name: guest } }
     securityConfiguration:
       type: WPA2_WPA3_PERSONAL
       passphraseSecretRef: { name: unifi-wifi, key: guest }
+      fastRoamingEnabled: false
+      wpa3FastRoamingEnabled: false
+      pmfMode: OPTIONAL
+      saeConfiguration: { anticloggingThresholdSeconds: 5, syncTimeSeconds: 5 }
 ```
+
+Network 10.6 rejects a `STANDARD` broadcast that leaves out `advertiseDeviceName`,
+`bssTransitionEnabled`, `arpProxyEnabled` or, with WPA3 in the mix, `fastRoamingEnabled`,
+`wpa3FastRoamingEnabled`, `pmfMode` and `saeConfiguration`; the values above are the
+console's own defaults.
 
 `unifictl import --secret-name` changes the Secret name; `--secrets-out` writes the second
 Secret with real values from an export made with `--include-secrets`, so that it can be sealed
