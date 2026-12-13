@@ -16,7 +16,14 @@ NAS? What did the firewall look like before the restore? A console configured by
 cannot answer any of that. A console whose configuration lives in git, with a controller
 comparing the two, answers all of it with `git log` and `kubectl get unifi`.
 
+The whole loop in twenty seconds: a VLAN and a Wi-Fi network applied with `kubectl`, both
+reported Ready, the Wi-Fi network showing up in the console, then deleted again from the
+same YAML.
+
 ![Terminal applying a Network and a WifiBroadcast; both go Ready and the Wi-Fi network appears in the UniFi console, then kubectl delete removes it again](docs/demo.gif)
+
+The demo keeps its network to four lines. A gateway-managed VLAN with DHCP and a firewall
+zone is a few more, and still reads top to bottom:
 
 ```yaml
 apiVersion: network.unifi.vcc.sh/v1alpha1
@@ -47,12 +54,9 @@ spec:
         dnsServerIpAddressesOverride: [10.0.30.1]
 ```
 
-```sh
-kubectl apply -f iot.yaml
-kubectl get unifi -n unifi-system
-# NAME   READY   SYNCED   UPTODATE   EXTERNAL-NAME                          AGE
-# iot    True    True     True       3a1f5c2e-7b8d-4e90-a1c2-d3e4f5a6b7c8   8s
-```
+Apply it and `kubectl get unifi -n unifi-system` lists it as Ready, with the console's own id
+as its external name. Change a field and the operator updates the console; change it on the
+console and the resource reports the drift.
 
 Unofficial. Not affiliated with or endorsed by Ubiquiti Inc. "UniFi" and "Ubiquiti" are
 trademarks of Ubiquiti Inc.
