@@ -16,6 +16,8 @@ NAS? What did the firewall look like before the restore? A console configured by
 cannot answer any of that. A console whose configuration lives in git, with a controller
 comparing the two, answers all of it with `git log` and `kubectl get unifi`.
 
+![Terminal applying a Network and a WifiBroadcast; both go Ready and the Wi-Fi network appears in the UniFi console, then kubectl delete removes it again](docs/demo.gif)
+
 ```yaml
 apiVersion: network.unifi.vcc.sh/v1alpha1
 kind: Network
