@@ -203,4 +203,7 @@ binaries, the chart and an `install.yaml`.
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE).
+Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+Copyright The vcc.sh Authors. Contributions are accepted under the same licence, as its section 5
+provides; contributors keep the copyright in what they write.

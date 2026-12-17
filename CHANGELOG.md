@@ -12,6 +12,8 @@ one version.
 - The chart's changelog on Artifact Hub: the publish workflow writes this file's section for the
   release into the `artifacthub.io/changes` annotation, and a release without a section fails
   the version check.
+- `NOTICE`, naming the copyright holder as The vcc.sh Authors. The `LICENSE` boilerplate,
+  the README and the docs footer say the same.
 
 ## [0.1.3] - 2026-12-07
 

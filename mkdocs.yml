@@ -2,6 +2,7 @@ site_name: unifi-operator
 site_description: UniFi Network configuration as Kubernetes custom resources.
 site_url: https://vcc-sh.github.io/unifi-operator/
 repo_url: https://github.com/vcc-sh/unifi-operator
+copyright: Copyright The vcc.sh Authors
 edit_uri: ""
 docs_dir: docs
 strict: true
